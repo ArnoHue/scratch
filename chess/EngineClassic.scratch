@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     G.Game.IsStarted = 0;
-    G.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.3580 (29.11.2026) by ArnoHu";
+    G.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.3582 (29.11.2026) by ArnoHu";
     G.Config.IsTestRunning = 0;
     G.Config.IsDCI = 0;
     G.Config.Level = 4;
@@ -4364,7 +4364,6 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
         Call Profile_TimeByHorizon(C.ProfileTime.EvaluateBaseIdx)(Ply)(-1);
     }
     Ret.Evaluate.Score = C.Null;
-    Ret.Evaluate.IsWindowLazy = 0;
     If ((G.Board.OppKingIdx == C.Null) And (G.Board.OwnKingIdx == C.Null))
     {
         Ret.Evaluate.Score = 0;
@@ -4505,20 +4504,6 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
                     Call Profile_CountByHorizon(C.Prof.LazyHits)(HorizonAtPly[Ply])(Ply);
                 }
                 Evaluate.IsLazy = 1;
-            }
-            If (((Evaluate.IsLazy == 0) And (G.Eval.WindowActive == 1)) And (Not ((Evaluate.LazyScore == C.Null))))
-            {
-                Call //("Early exit by the search window: the fast score (mean of its middlegame and endgame value) lies more than Const.LazyEvalWindowMargin above beta or below alpha of the node. Pieces, mobility, king safety and threats are skipped as in the first early exit; the result is flagged so that it is not stored as the exact static score of the position");
-                Evaluate.FastScore = (Evaluate.LazyScore / 2);
-                If ((Evaluate.FastScore > (G.Eval.WindowHi + C.LazyEvalWindowMargin)) Or (Evaluate.FastScore < (G.Eval.WindowLo - C.LazyEvalWindowMargin)))
-                {
-                    If (G.Profile.Mode > C.ProfilerMode.Off)
-                    {
-                        Call Profile_CountByHorizon(C.Prof.LazyHits)(HorizonAtPly[Ply])(Ply);
-                    }
-                    Evaluate.IsLazy = 1;
-                    Ret.Evaluate.IsWindowLazy = 1;
-                }
             }
         }
         Call PrepEval(Ply)((Evaluate.IsLazy == 1));
@@ -9340,7 +9325,6 @@ Define GetSliderBlockerCount(string FromIdx)(string ToIdx) (warp=true)
 
 Define GetStaticEval(string Ply) (warp=true)
 {
-    GetStaticEval.IsWindowLazy = 0;
     If (StaticEval[Ply] == C.Null)
     {
         If ((((Ply > 1) And (AppliedMove[(Ply - 1)] == 0)) And (Not ((NodeTTStaticEval[(Ply - 1)] == C.Null)))) And (((G.Board.OwnQueenCount + G.Board.OwnRBKCount) + (G.Board.OppQueenCount + G.Board.OppRBKCount)) > 3))
@@ -9351,34 +9335,12 @@ Define GetStaticEval(string Ply) (warp=true)
         }
         Else
         {
-            Call //("Search window of this node in the sign of the evaluation, for the early exit by window");
-            If (PlySign[Ply] > 0)
-            {
-                G.Eval.WindowLo = Alphas[Ply];
-                G.Eval.WindowHi = Betas[Ply];
-            }
-            Else
-            {
-                G.Eval.WindowLo = (0 - Betas[Ply]);
-                G.Eval.WindowHi = (0 - Alphas[Ply]);
-            }
-            G.Eval.WindowActive = 1;
             Call Evaluate((Ply - 1))((1 == 1));
-            G.Eval.WindowActive = 0;
             GetStaticEval.Score = Ret.Evaluate.Score;
-            GetStaticEval.IsWindowLazy = Ret.Evaluate.IsWindowLazy;
         }
         Call AdjustEvalScore(Ply)(GetStaticEval.Score);
-        If (GetStaticEval.IsWindowLazy == 1)
-        {
-            Call //("Cut short by the window: usable for this node only, not stored as the static score of the position");
-            List.ReplaceItem(NodeTTStaticEval, Ply, C.Null);
-        }
-        Else
-        {
-            List.ReplaceItem(NodeTTStaticEval, Ply, GetStaticEval.Score);
-            Call TTStoreNode(G.Board.CurrentHash)(Ply)(C.Null)(C.Null)(C.TTType.None)(C.Null)(C.Null)(GetStaticEval.Score);
-        }
+        List.ReplaceItem(NodeTTStaticEval, Ply, GetStaticEval.Score);
+        Call TTStoreNode(G.Board.CurrentHash)(Ply)(C.Null)(C.Null)(C.TTType.None)(C.Null)(C.Null)(GetStaticEval.Score);
     }
 }
 
@@ -10302,7 +10264,6 @@ Define InitBoard (warp=true)
     C.TT.AgePlyPerSearch = 8;
     Call //("ProbCut: 0 = off (3018), 1 = on");
     C.ProbCut.IsEnabled = 0;
-    C.LazyEvalWindowMargin = 400;
     C.LazyEvalBaseMargin2 = 1042;
     C.LazyEvalRootFactor = 1.25;
     C.LazyEvalMaterialDivisor = 32;
@@ -18051,7 +18012,7 @@ Define Search_Draws(string Ply)(bool Quiescence) (warp=true)
                     }
                 }
             }
-            If ((Search_Draws.RepCount > 1) Or (Search_Draws.RepHistCount > 1))
+            If (((IsPvNode[Ply] == 0) And (Search_Draws.RepCount > 1)) Or (((Search_Draws.RepCount - 1) + Search_Draws.RepHistCount) > 1))
             {
                 List.ReplaceItem(SearchEval, Ply, ((2 * ((G.Stats.NodeCount + G.Stats.NodesQS) % 2)) - 1));
                 List.ReplaceItem(ScoreTypes, Ply, C.TTType.Exact);
