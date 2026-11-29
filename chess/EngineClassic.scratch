@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     G.Game.IsStarted = 0;
-    G.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.3582 (29.11.2026) by ArnoHu";
+    G.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.3590 (29.11.2026) by ArnoHu";
     G.Config.IsTestRunning = 0;
     G.Config.IsDCI = 0;
     G.Config.Level = 4;
@@ -4364,6 +4364,7 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
         Call Profile_TimeByHorizon(C.ProfileTime.EvaluateBaseIdx)(Ply)(-1);
     }
     Ret.Evaluate.Score = C.Null;
+    Ret.Evaluate.IsWindowLazy = 0;
     If ((G.Board.OppKingIdx == C.Null) And (G.Board.OwnKingIdx == C.Null))
     {
         Ret.Evaluate.Score = 0;
@@ -4505,6 +4506,19 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
                 }
                 Evaluate.IsLazy = 1;
             }
+            If (((Evaluate.IsLazy == 0) And (G.Eval.WindowActive == 1)) And (Not ((Evaluate.LazyScore == C.Null))))
+            {
+                Call //("Early exit by the search window: the fast score (mean of its middlegame and endgame value) lies more than Const.LazyEvalWindowMargin above beta or below alpha of the node. Pieces, mobility, king safety, threats and space are skipped; the pawn evaluation with the passed pawns is computed in full. The result is flagged so that it is not stored as the exact static score of the position");
+                Evaluate.FastScore = (Evaluate.LazyScore / 2);
+                If ((Evaluate.FastScore > (G.Eval.WindowHi + C.LazyEvalWindowMargin)) Or (Evaluate.FastScore < (G.Eval.WindowLo - C.LazyEvalWindowMargin)))
+                {
+                    If (G.Profile.Mode > C.ProfilerMode.Off)
+                    {
+                        Call Profile_CountByHorizon(C.Prof.LazyHits)(HorizonAtPly[Ply])(Ply);
+                    }
+                    Ret.Evaluate.IsWindowLazy = 1;
+                }
+            }
         }
         Call PrepEval(Ply)((Evaluate.IsLazy == 1));
         Evaluate.HasAttackTables = Ret.PrepEval.HasAttackTables;
@@ -4513,22 +4527,25 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
             Call EvalPawns(Ply)((Evaluate.HasAttackTables == 1));
             Evaluate.PawnsScore = Ret.EvalPawns.Score;
         }
-        If (Evaluate.IsLazy == 1)
+        If ((Evaluate.IsLazy == 1) Or (Ret.Evaluate.IsWindowLazy == 1))
         {
             Evaluate.MajorsMinorsScore = 0;
-            Call //("First early exit: nothing more is computed. Material, piece squares and imbalance are in; the pawn-structure score and the passed-pawn counts (for the winnable term and the scale factor) come from the pawn hash");
-            Evaluate.PawnStructMg = (PawnHash.StructureMg[Ret.GetPawnStructureScore.Locate.SlotIdx] + 0);
-            Evaluate.PawnStructEg = (PawnHash.StructureEg[Ret.GetPawnStructureScore.Locate.SlotIdx] + 0);
-            G.Eval.MgTotal += Evaluate.PawnStructMg;
-            G.Eval.EgTotal += Evaluate.PawnStructEg;
-            Call TaperedEval.Init;
-            G.Eval.TaperedMg = Evaluate.PawnStructMg;
-            G.Eval.TaperedEg = Evaluate.PawnStructEg;
-            Call TaperedEval.GetSum;
-            Evaluate.PawnsScore = Ret.TaperedEval.GetSum.Score;
-            G.Eval.OwnPassedCount = (PawnHash.PassedOwn[Ret.GetPawnStructureScore.Locate.SlotIdx] + 0);
-            G.Eval.OppPassedCount = (PawnHash.PassedOpp[Ret.GetPawnStructureScore.Locate.SlotIdx] + 0);
-            G.Eval.PassedCount = (G.Eval.OwnPassedCount + G.Eval.OppPassedCount);
+            If (Evaluate.IsLazy == 1)
+            {
+                Call //("First early exit: nothing more is computed. Material, piece squares and imbalance are in; the pawn-structure score and the passed-pawn counts (for the winnable term and the scale factor) come from the pawn hash");
+                Evaluate.PawnStructMg = (PawnHash.StructureMg[Ret.GetPawnStructureScore.Locate.SlotIdx] + 0);
+                Evaluate.PawnStructEg = (PawnHash.StructureEg[Ret.GetPawnStructureScore.Locate.SlotIdx] + 0);
+                G.Eval.MgTotal += Evaluate.PawnStructMg;
+                G.Eval.EgTotal += Evaluate.PawnStructEg;
+                Call TaperedEval.Init;
+                G.Eval.TaperedMg = Evaluate.PawnStructMg;
+                G.Eval.TaperedEg = Evaluate.PawnStructEg;
+                Call TaperedEval.GetSum;
+                Evaluate.PawnsScore = Ret.TaperedEval.GetSum.Score;
+                G.Eval.OwnPassedCount = (PawnHash.PassedOwn[Ret.GetPawnStructureScore.Locate.SlotIdx] + 0);
+                G.Eval.OppPassedCount = (PawnHash.PassedOpp[Ret.GetPawnStructureScore.Locate.SlotIdx] + 0);
+                G.Eval.PassedCount = (G.Eval.OwnPassedCount + G.Eval.OppPassedCount);
+            }
             Evaluate.ThreatsScore = 0;
         }
         Else
@@ -6412,105 +6429,108 @@ Define EvPawns(string Ply)(bool HasAttackTables) (warp=true)
         Call LogPVEvalLine("Eval.Pawns.Base.Total")(Ret.EvPawns.Score)(C.Null)(C.Null)(C.Null)(C.Null);
     }
     Call //("Early promotion detection via Rule-of-Squares / Chebyshev distance");
-    If (((G.Board.OppQueenCount + G.Board.OppRBKCount) == 0) And ((G.Board.OwnQueenCount + G.Board.OwnRBKCount) == 0))
+    If (1 == 0)
     {
-        EvPawns.OwnQueener = 99;
-        EvPawns.OwnFastest = 99;
-        EvPawns.OppFastest = 99;
-        EvPawns.OppQueener = 99;
-        EvPawns.Side = 1;
-        Repeat (2)
+        If (((G.Board.OppQueenCount + G.Board.OppRBKCount) == 0) And ((G.Board.OwnQueenCount + G.Board.OwnRBKCount) == 0))
         {
-            If (EvPawns.Side == 1)
+            EvPawns.OwnQueener = 99;
+            EvPawns.OwnFastest = 99;
+            EvPawns.OppFastest = 99;
+            EvPawns.OppQueener = 99;
+            EvPawns.Side = 1;
+            Repeat (2)
             {
-                EvPawns.OurBaseIdx = C.PawnAdvance.OwnFront;
-                EvPawns.TheirBaseIdx = C.PawnAdvance.OppBack;
-                EvPawns.PromoBase = 56;
-                EvPawns.KingIdx = G.Board.OwnKingIdx;
-                EvPawns.TheirKingIdx = G.Board.OppKingIdx;
-            }
-            Else
-            {
-                EvPawns.OurBaseIdx = C.PawnAdvance.OppFront;
-                EvPawns.TheirBaseIdx = C.PawnAdvance.OwnBack;
-                EvPawns.PromoBase = 0;
-                EvPawns.KingIdx = G.Board.OppKingIdx;
-                EvPawns.TheirKingIdx = G.Board.OwnKingIdx;
-            }
-            EvPawns.Idx = 1;
-            Repeat (8)
-            {
-                EvPawns.OurForwardRank = (PawnAdvFile[(EvPawns.Idx + EvPawns.OurBaseIdx)] + 0);
-                If (Not ((EvPawns.OurForwardRank == 0)))
+                If (EvPawns.Side == 1)
                 {
-                    EvPawns.NormalizedFrontRank = ((Not ((EvPawns.OurForwardRank == 0))) * (EvPawns.OurForwardRank + ((EvPawns.Side == 2) * (9 - (2 * EvPawns.OurForwardRank)))));
-                    If (EvPawns.NormalizedFrontRank > 1)
+                    EvPawns.OurBaseIdx = C.PawnAdvance.OwnFront;
+                    EvPawns.TheirBaseIdx = C.PawnAdvance.OppBack;
+                    EvPawns.PromoBase = 56;
+                    EvPawns.KingIdx = G.Board.OwnKingIdx;
+                    EvPawns.TheirKingIdx = G.Board.OppKingIdx;
+                }
+                Else
+                {
+                    EvPawns.OurBaseIdx = C.PawnAdvance.OppFront;
+                    EvPawns.TheirBaseIdx = C.PawnAdvance.OwnBack;
+                    EvPawns.PromoBase = 0;
+                    EvPawns.KingIdx = G.Board.OppKingIdx;
+                    EvPawns.TheirKingIdx = G.Board.OwnKingIdx;
+                }
+                EvPawns.Idx = 1;
+                Repeat (8)
+                {
+                    EvPawns.OurForwardRank = (PawnAdvFile[(EvPawns.Idx + EvPawns.OurBaseIdx)] + 0);
+                    If (Not ((EvPawns.OurForwardRank == 0)))
                     {
-                        EvPawns.PromoRank = PawnAdvFile[(EvPawns.Idx + EvPawns.TheirBaseIdx)];
-                        EvPawns.NormalizedTheirRank = ((Not ((EvPawns.PromoRank == 0))) * (EvPawns.PromoRank + ((EvPawns.Side == 2) * (9 - (2 * EvPawns.PromoRank)))));
-                        If (EvPawns.NormalizedFrontRank > EvPawns.NormalizedTheirRank)
+                        EvPawns.NormalizedFrontRank = ((Not ((EvPawns.OurForwardRank == 0))) * (EvPawns.OurForwardRank + ((EvPawns.Side == 2) * (9 - (2 * EvPawns.OurForwardRank)))));
+                        If (EvPawns.NormalizedFrontRank > 1)
                         {
-                            If (EvPawns.Idx > 1)
+                            EvPawns.PromoRank = PawnAdvFile[(EvPawns.Idx + EvPawns.TheirBaseIdx)];
+                            EvPawns.NormalizedTheirRank = ((Not ((EvPawns.PromoRank == 0))) * (EvPawns.PromoRank + ((EvPawns.Side == 2) * (9 - (2 * EvPawns.PromoRank)))));
+                            If (EvPawns.NormalizedFrontRank > EvPawns.NormalizedTheirRank)
                             {
-                                EvPawns.PromoRank = PawnAdvFile[((EvPawns.Idx + EvPawns.TheirBaseIdx) - 1)];
-                                EvPawns.NormalizedTheirAdjacentRank = ((Not ((EvPawns.PromoRank == 0))) * (EvPawns.PromoRank + ((EvPawns.Side == 2) * (9 - (2 * EvPawns.PromoRank)))));
-                            }
-                            Else
-                            {
-                                EvPawns.NormalizedTheirAdjacentRank = 0;
-                            }
-                            If ((EvPawns.Idx == 1) Or (Not ((EvPawns.NormalizedFrontRank < EvPawns.NormalizedTheirAdjacentRank))))
-                            {
-                                EvPawns.PromoRank = PawnAdvFile[((EvPawns.Idx + EvPawns.TheirBaseIdx) + 1)];
-                                EvPawns.NormalizedTheirAdjacentRank = ((Not ((EvPawns.PromoRank == 0))) * (EvPawns.PromoRank + ((EvPawns.Side == 2) * (9 - (2 * EvPawns.PromoRank)))));
-                                If ((EvPawns.Idx == 8) Or (Not ((EvPawns.NormalizedFrontRank < EvPawns.NormalizedTheirAdjacentRank))))
+                                If (EvPawns.Idx > 1)
                                 {
-                                    EvPawns.TargetIdx = (EvPawns.PromoBase + EvPawns.Idx);
-                                    EvPawns.Delta = (8 - EvPawns.NormalizedFrontRank);
-                                    If (EvPawns.Delta > 5)
+                                    EvPawns.PromoRank = PawnAdvFile[((EvPawns.Idx + EvPawns.TheirBaseIdx) - 1)];
+                                    EvPawns.NormalizedTheirAdjacentRank = ((Not ((EvPawns.PromoRank == 0))) * (EvPawns.PromoRank + ((EvPawns.Side == 2) * (9 - (2 * EvPawns.PromoRank)))));
+                                }
+                                Else
+                                {
+                                    EvPawns.NormalizedTheirAdjacentRank = 0;
+                                }
+                                If ((EvPawns.Idx == 1) Or (Not ((EvPawns.NormalizedFrontRank < EvPawns.NormalizedTheirAdjacentRank))))
+                                {
+                                    EvPawns.PromoRank = PawnAdvFile[((EvPawns.Idx + EvPawns.TheirBaseIdx) + 1)];
+                                    EvPawns.NormalizedTheirAdjacentRank = ((Not ((EvPawns.PromoRank == 0))) * (EvPawns.PromoRank + ((EvPawns.Side == 2) * (9 - (2 * EvPawns.PromoRank)))));
+                                    If ((EvPawns.Idx == 8) Or (Not ((EvPawns.NormalizedFrontRank < EvPawns.NormalizedTheirAdjacentRank))))
                                     {
-                                        EvPawns.Delta = 5;
-                                    }
-                                    If (EvPawns.Side == 1)
-                                    {
-                                        If (EvPawns.Delta < EvPawns.OwnFastest)
+                                        EvPawns.TargetIdx = (EvPawns.PromoBase + EvPawns.Idx);
+                                        EvPawns.Delta = (8 - EvPawns.NormalizedFrontRank);
+                                        If (EvPawns.Delta > 5)
                                         {
-                                            EvPawns.OwnFastest = EvPawns.Delta;
-                                        }
-                                    }
-                                    Else
-                                    {
-                                        If (EvPawns.Delta < EvPawns.OppFastest)
-                                        {
-                                            EvPawns.OppFastest = EvPawns.Delta;
-                                        }
-                                    }
-                                    If ((ChebyshevDistance[((EvPawns.TheirKingIdx * 100) + EvPawns.TargetIdx)] - (((Ply + EvPawns.Side) + 1) % 2)) > EvPawns.Delta)
-                                    {
-                                        EvPawns.QueeningDelta = EvPawns.Delta;
-                                        If ((IdxToFile[EvPawns.KingIdx] == EvPawns.Idx) And (((Not ((IdxToRank[EvPawns.KingIdx] == 0))) * (IdxToRank[EvPawns.KingIdx] + ((EvPawns.Side == 2) * (9 - (2 * IdxToRank[EvPawns.KingIdx]))))) > EvPawns.NormalizedFrontRank))
-                                        {
-                                            If ((EvPawns.Idx == 1) Or (EvPawns.Idx == 8))
-                                            {
-                                                EvPawns.QueeningDelta = 99;
-                                            }
-                                            Else
-                                            {
-                                                EvPawns.QueeningDelta += 1;
-                                            }
+                                            EvPawns.Delta = 5;
                                         }
                                         If (EvPawns.Side == 1)
                                         {
-                                            If (EvPawns.QueeningDelta < EvPawns.OwnQueener)
+                                            If (EvPawns.Delta < EvPawns.OwnFastest)
                                             {
-                                                EvPawns.OwnQueener = EvPawns.QueeningDelta;
+                                                EvPawns.OwnFastest = EvPawns.Delta;
                                             }
                                         }
                                         Else
                                         {
-                                            If (EvPawns.QueeningDelta < EvPawns.OppQueener)
+                                            If (EvPawns.Delta < EvPawns.OppFastest)
                                             {
-                                                EvPawns.OppQueener = EvPawns.QueeningDelta;
+                                                EvPawns.OppFastest = EvPawns.Delta;
+                                            }
+                                        }
+                                        If ((ChebyshevDistance[((EvPawns.TheirKingIdx * 100) + EvPawns.TargetIdx)] - (((Ply + EvPawns.Side) + 1) % 2)) > EvPawns.Delta)
+                                        {
+                                            EvPawns.QueeningDelta = EvPawns.Delta;
+                                            If ((IdxToFile[EvPawns.KingIdx] == EvPawns.Idx) And (((Not ((IdxToRank[EvPawns.KingIdx] == 0))) * (IdxToRank[EvPawns.KingIdx] + ((EvPawns.Side == 2) * (9 - (2 * IdxToRank[EvPawns.KingIdx]))))) > EvPawns.NormalizedFrontRank))
+                                            {
+                                                If ((EvPawns.Idx == 1) Or (EvPawns.Idx == 8))
+                                                {
+                                                    EvPawns.QueeningDelta = 99;
+                                                }
+                                                Else
+                                                {
+                                                    EvPawns.QueeningDelta += 1;
+                                                }
+                                            }
+                                            If (EvPawns.Side == 1)
+                                            {
+                                                If (EvPawns.QueeningDelta < EvPawns.OwnQueener)
+                                                {
+                                                    EvPawns.OwnQueener = EvPawns.QueeningDelta;
+                                                }
+                                            }
+                                            Else
+                                            {
+                                                If (EvPawns.QueeningDelta < EvPawns.OppQueener)
+                                                {
+                                                    EvPawns.OppQueener = EvPawns.QueeningDelta;
+                                                }
                                             }
                                         }
                                     }
@@ -6518,20 +6538,20 @@ Define EvPawns(string Ply)(bool HasAttackTables) (warp=true)
                             }
                         }
                     }
+                    EvPawns.Idx += 1;
                 }
-                EvPawns.Idx += 1;
+                EvPawns.Side += 1;
             }
-            EvPawns.Side += 1;
-        }
-        If ((EvPawns.OwnQueener < EvPawns.OppQueener) And (((2 * EvPawns.OppFastest) + ((Ply + 3) % 2)) > (((2 * EvPawns.OwnQueener) + ((Ply + 2) % 2)) + 1)))
-        {
-            Ret.EvPawns.Score += ((GoK_OwnQueen - GoK_OwnPawn) - 100);
-        }
-        Else
-        {
-            If ((EvPawns.OppQueener < EvPawns.OwnQueener) And (((2 * EvPawns.OwnFastest) + ((Ply + 2) % 2)) > (((2 * EvPawns.OppQueener) + ((Ply + 3) % 2)) + 1)))
+            If ((EvPawns.OwnQueener < EvPawns.OppQueener) And (((2 * EvPawns.OppFastest) + ((Ply + 3) % 2)) > (((2 * EvPawns.OwnQueener) + ((Ply + 2) % 2)) + 1)))
             {
-                Ret.EvPawns.Score += ((GoK_OppQueen - GoK_OppPawn) + 100);
+                Ret.EvPawns.Score += ((GoK_OwnQueen - GoK_OwnPawn) - 100);
+            }
+            Else
+            {
+                If ((EvPawns.OppQueener < EvPawns.OwnQueener) And (((2 * EvPawns.OwnFastest) + ((Ply + 2) % 2)) > (((2 * EvPawns.OppQueener) + ((Ply + 3) % 2)) + 1)))
+                {
+                    Ret.EvPawns.Score += ((GoK_OppQueen - GoK_OppPawn) + 100);
+                }
             }
         }
     }
@@ -8881,9 +8901,11 @@ Define GetImprovingImpl(string Ply) (warp=true)
     If (CheckedState[Ply] == 1)
     {
         Ret.GetImprovingImpl.IsImproving = 0;
+        Ret.GetImprovingImpl.Improvement = 0;
         Stop(this script);
     }
     Ret.GetImprovingImpl.IsImproving = C.Null;
+    Ret.GetImprovingImpl.Improvement = 87.5;
     If (Not ((StaticEval[Ply] == C.Null)))
     {
         GetImprovingImpl.StaticEvalIdx = (Ply - 2);
@@ -8896,6 +8918,7 @@ Define GetImprovingImpl(string Ply) (warp=true)
         }
         If ((GetImprovingImpl.StaticEvalIdx > 0) And (Not ((StaticEval[GetImprovingImpl.StaticEvalIdx] == C.Null))))
         {
+            Ret.GetImprovingImpl.Improvement = (StaticEval[Ply] - StaticEval[GetImprovingImpl.StaticEvalIdx]);
             If (StaticEval[Ply] > StaticEval[GetImprovingImpl.StaticEvalIdx])
             {
                 Ret.GetImprovingImpl.IsImproving = 1;
@@ -9325,6 +9348,7 @@ Define GetSliderBlockerCount(string FromIdx)(string ToIdx) (warp=true)
 
 Define GetStaticEval(string Ply) (warp=true)
 {
+    GetStaticEval.IsWindowLazy = 0;
     If (StaticEval[Ply] == C.Null)
     {
         If ((((Ply > 1) And (AppliedMove[(Ply - 1)] == 0)) And (Not ((NodeTTStaticEval[(Ply - 1)] == C.Null)))) And (((G.Board.OwnQueenCount + G.Board.OwnRBKCount) + (G.Board.OppQueenCount + G.Board.OppRBKCount)) > 3))
@@ -9335,12 +9359,34 @@ Define GetStaticEval(string Ply) (warp=true)
         }
         Else
         {
+            Call //("Search window of this node in the sign of the evaluation, for the early exit by window");
+            If (PlySign[Ply] > 0)
+            {
+                G.Eval.WindowLo = Alphas[Ply];
+                G.Eval.WindowHi = Betas[Ply];
+            }
+            Else
+            {
+                G.Eval.WindowLo = (0 - Betas[Ply]);
+                G.Eval.WindowHi = (0 - Alphas[Ply]);
+            }
+            G.Eval.WindowActive = 1;
             Call Evaluate((Ply - 1))((1 == 1));
+            G.Eval.WindowActive = 0;
             GetStaticEval.Score = Ret.Evaluate.Score;
+            GetStaticEval.IsWindowLazy = Ret.Evaluate.IsWindowLazy;
         }
         Call AdjustEvalScore(Ply)(GetStaticEval.Score);
-        List.ReplaceItem(NodeTTStaticEval, Ply, GetStaticEval.Score);
-        Call TTStoreNode(G.Board.CurrentHash)(Ply)(C.Null)(C.Null)(C.TTType.None)(C.Null)(C.Null)(GetStaticEval.Score);
+        If (GetStaticEval.IsWindowLazy == 1)
+        {
+            Call //("Cut short by the window: usable for this node only, not stored as the static score of the position");
+            List.ReplaceItem(NodeTTStaticEval, Ply, C.Null);
+        }
+        Else
+        {
+            List.ReplaceItem(NodeTTStaticEval, Ply, GetStaticEval.Score);
+            Call TTStoreNode(G.Board.CurrentHash)(Ply)(C.Null)(C.Null)(C.TTType.None)(C.Null)(C.Null)(GetStaticEval.Score);
+        }
     }
 }
 
@@ -10264,6 +10310,7 @@ Define InitBoard (warp=true)
     C.TT.AgePlyPerSearch = 8;
     Call //("ProbCut: 0 = off (3018), 1 = on");
     C.ProbCut.IsEnabled = 0;
+    C.LazyEvalWindowMargin = 400;
     C.LazyEvalBaseMargin2 = 1042;
     C.LazyEvalRootFactor = 1.25;
     C.LazyEvalMaterialDivisor = 32;
@@ -10285,6 +10332,14 @@ Define InitBoard (warp=true)
     List.ReplaceItem(PieceIdxLookup, GoK_OwnRook, 4);
     List.ReplaceItem(PieceIdxLookup, GoK_OwnQueen, 5);
     List.ReplaceItem(PieceIdxLookup, GoK_OwnKing, 6);
+    Call //("Endgame piece values (stockfish-old PieceValue[EG] / 2) by piece index: pawn, knight, bishop, rook, queen, king");
+    List.DeleteAll(PieceValueEg);
+    List.Add(PieceValueEg, 104);
+    List.Add(PieceValueEg, 427);
+    List.Add(PieceValueEg, 457.5);
+    List.Add(PieceValueEg, 690);
+    List.Add(PieceValueEg, 1341);
+    List.Add(PieceValueEg, 0);
     List.DeleteItem(AttackTypeMaskWeights, all);
     List.Add(AttackTypeMaskWeights, 1);
     List.Add(AttackTypeMaskWeights, 10);
@@ -10580,6 +10635,7 @@ Define InitBoard (warp=true)
     List.DeleteItem(AlphasOld, all);
     List.DeleteItem(IsPvNode, all);
     List.DeleteItem(IsTTPv, all);
+    List.DeleteItem(CutoffCount, all);
     List.DeleteItem(SearchEval, all);
     List.DeleteItem(MovesCount, all);
     List.DeleteItem(MovesIdx, all);
@@ -10642,6 +10698,7 @@ Define InitBoard (warp=true)
         List.Add(AlphasOld, C.Null);
         List.Add(IsPvNode, C.Null);
         List.Add(IsTTPv, 0);
+        List.Add(CutoffCount, 0);
         List.Add(SearchEval, C.Null);
         List.Add(MovesCount, 0);
         List.Add(MovesIdx, 0);
@@ -10937,7 +10994,7 @@ Define InitBook (warp=true)
     }
     List.DeleteItem(OpeningMovesOwn, all);
     Call //("Open Game");
-    InitBook.Str = "5337132954382938625314303730044061621228634640225236062051351119,533713295438293862531430372912202920062058430440616207226346402443260065,53371329634602196226091726331026334207220067062749330102514312205236271833251809564800655945060536290945292245386028052122150413554719292860212363550715585229446264385246524438556338486362263460533443,5337132963460219623506275143072250342713524412283728222860420321,5337132963460219584307226226193646362936435311192644122837292212,53371329543829386253143037291220523602195938202936290460,5337112763461321514312283728042852362736433628205843072259310613623502190067006549410604605319364636203662603618600418045760,53371127634613215236273646360219584307223619101937292228433704115438111851352845,5337112762350722584313216346021952362237433712283627283760041904352604194652,533711276235132163460722584302193526041152440613261911193729222843281928,53371127623513216346072258430917523610263544273544530310372922280067,5337112762351321634607225843021935260411006706132619111960530065,5337112762351321634602190067122837282128354207225236273542330620,5337112762351321634607225843021935260411261911196053061300670065,5337112762351321634606135843021900671220523627364636072259450065,5337112762350722372912283526031226532207,53371127623513216346122837282128352602190067061352360722594527355042,5337112762351321634607225843091752362736463610263544263437293443,53371321523612283729112751430219634604184941072450342736592415244336031257490807554707394952393762530925342618260067261853443736463618366261061544163657,5337132163461228372821285135283652441127625302190067062046310713,5337132152361228372911275143021963460418625327364336071353440312,5337132152441228585207226346112755470219625506130067006562611026,533713215135122837282128523607226346063458430065,533713215135122835282128372807226346222858430219,533713216346122837282128624406200067071362610065,533713215438122852442837443704606160072262441018,53371321504212285244112759502836,53371321504212283728212859500722,5337132150421228595007135438091755471632,53371321543812283729112763460219,533713215236122858430722,533713216346122837282128523607225843062062440065006703395648393262611119,53371228372807226346222852361321513528225843112762530613,533712283728072252360428634603395135394660462846,533712283728072252362228634611273627042558521321,5236122859380722634603305135132158432835534522286235283845381119006706133544304460441523,513513215843072263460634605100654941344351431018534503106253223743511228524437315034283551351046554604225758314661620212353746406463221359501523,5135132158431127634602195547122835282128523627364636072262550627364227184328006528180460616009185945032142592228455206045944283452341934,634612285135111952361321605107225345021258430620,6346072251351127523627364636132153450219625312280067062050420065595009173528212858430605,63460722513511275244021958431321554706136255122859380065352821284436273646360418361910196051283643372228006728384738,634612285135111952361321605107225345021262440620584321293528,63461228513511195345072258431321,63461228513511195236132153450722,63461228513511193528192858431321,63460722513511275236273646361321584302195547062736422713625500650067101842360310593101033619101953371901,6346122851351119352819285236072259380219";
+    InitBook.Str = "5337132954382938625314303730044061621228634640225236062051351119,533713295438293862531430372912202920062058430440616207226346402443260065,53371329634602196226091726331026334207220067062749330102514312205236271833251809564800655945060536290945292245386028052122150413554719292860212363550715585229446264385246524438556338486362263460533443,5337132963460219623506275143072250342713524412283728222860420321,5337132963460219584307226226193646362936435311192644122837292212,53371329543829386253143037291220523602195938202936290460,5337112763461321514312283728042852362736433628205843072259310613623502190067006549410604605319364636203662603618600418045760,53371127634613215236273646360219584307223619101937292228433704115438111851352845,5337112762350722584313216346021952362237433712283627283760041904352604194652,533711276235132163460722584302193526041152440613261911193729222843281928,53371127623513216346072258430917523610263544273544530310372922280067,5337112762351321634607225843021935260411006706132619111960530065,5337112762351321634602190067122837282128354207225236273542330620,5337112762351321634607225843021935260411261911196053061300670065,5337112762351321634606135843021900671220523627364636072259450065,5337112762350722372912283526031226532207,53371127623513216346122837282128352602190067061352360722594527355042,5337112762351321634607225843091752362736463610263544263437293443,53371321523612283729112751430219634604184941072450342736592415244336031257490807554707394952393762530925342618260067261853443736463618366261061544163657,5337132163461228372821285135283652441127625302190067062046310713,5337132152361228372911275143021963460418625327364336071353440312,5337132152441228585207226346112755470219625506130067006562611026,533713215135122837282128523607226346063458430065,533713215135122835282128372807226346222858430219,533713216346122837282128624406200067071362610065,533713215438122852442837443704606160072262441018,53371321504212285244112759502836,53371321504212283728212859500722,5337132150421228595007135438091755471632,53371321543812283729112763460219,533713215236122858430722,533713216346122837282128523607225843062062440065006703395648393262611119,53371228372807226346222852361321513528225843112762530613,533712283728072252360428634603395135394660462846,533712283728072252362228634611273627042558521321,5236122859380722634603305135132158432835534522286235283845381119006706133544304460441523,513513215843072263460634605100654941344351431018534503106253223743511228524437315034283551351046554604225758314661620212353746406463221359501523,5135132158431127634602195547122835282128523627364636072262550627364227184328006528180460616009185945032142592228455206045944283452341934,634612285135111952361321605107225345021258430620,6346072251351127523627364636132153450219625312280067062050420065595009173528212858430605,63460722513511275244021958431321554706136255122859380065352821284436273646360418361910196051283643372228006728384738,634612285135111952361321605107225345021262440620584321293528,63461228513511195345072258431321,63461228513511195236132153450722,63461228513511193528192858431321,63460722513511275236273646361321584302195547062736422713625500650067101842360310593101033619101953371901,6346122851351119352819285236072259380219,53371127634613215236273646360219362612205938212938450722584309172641,52360722513513215843122859310613534516243122132263460065625311273627,5337132152361228584306343729112749413425362725435043041163460713433500653528,52361228513511196346072258431321534502126244283544351026354409174537192736282735282114214451,53371321523612285843072237292212543811276346021943530613514300655547,533713296346021962260917263310263342072200670627493301025143122052362718362919294629202960040504585204135246,5337132958430219623507226346062700670065524416245648,5337132963460219622609172633102633420722523612205143033900670613626104123628";
     InitBook.Tok = "";
     InitBook.I = 1;
     Repeat (Variable.Length(InitBook.Str))
@@ -10964,7 +11021,7 @@ Define InitBook (warp=true)
     If (G.Config.IsScratch3 == 0)
     {
         Call //("Open Game");
-        InitBook.Str = "533713296346021958430722622619364636293637293643292204225243091726441228,5337132963460219623507224631122837281925352611192819101926531624314629374629062751432720543800650067,533713296346021958430722622619364636293637293643292204225243061360530065594512280068,5337132963460219622607225244062751430065006712205852271860511624564819134436,53371329634602195236293646360627364227185843072260530065594512280068,5337132963460219622609172633102633420722006706274933010251431220523627183325180956480065594506053629094529224538602805212215041355471929286021236355071558522944605303485548131248553847,5337132963460219622609172633102633420722006706274933010251431220523627183325180956480065594506053629094529224538602805212215041355471929286021236355071558522944605103485548445448555439,5337132963460219523629364636062736422718584307224328006559311854615354183122152260520605536019296253111928180918,53371329634602195236293646360627364227185843072243280065593118546153541831221522605906055360192959382923,533713296346021962260917263310263342072200670627493301025143122052362718332518095648006559450605362909452922453860280521221504135547192946292129283611273660034847382931635648393831396042601337566337386261383163623128626307155841020761451506,5337132963460219623506275143072252440065006712204933092562610321604204123521122142211421,53371329634602195236293646360627364227185843072243280065622622283728192928200440605311190067293956483954,533713296346021962350627514307225244122837282228604200653528192542600428,5337132963460219622609172633102633420722006706274933010251431220523627183325180956480065594506053629094529224538602805212215041355471929462921292836112736603824626103485852132252620205433526344233050457582931,533713296346021962260917263310263342072200670627493301025143122052362718332518095648006559450605362909452922453860280521221504135547192946292129283611273660382462612415422829316355263460441322,5337132963460219622609172633102633420722006706274933010251431220523627183325180956480065594506054631050654382936433616243114061442140714584304056261263443280537,53371329634602195236293646360627364227185843072243280065593118546153541860520605312215225360192949331119,5337132963460219523629364636062736422718584307224328006559311854615354186052060553601929605911193122152228180918,533713296346021952362936463606273642271858430722432800655931185461535418605206055360192931221522,5337132963460219622609172619121958431422,533713296346021962260917263310263342072252361936,53371329634602195843072256480634,533713295843021956480627,5337132958430219634607225236293643280627,533713295843021963460722523629364636063462262237,5337132963460722462912202946223751351119,533713296346021962260722524406275143006556481228,533713296346021962350722524406275843006543282228,533713296235072258430627,533713295438293862531430373004406162122852360330,533713295438293862531430372912205236021929200620,533713296346021952362936463606273642271860531220,5337132963460219584307226226193646362936372936432922042252430917263506135945111935441228006700656261060545362238,53371127623507225843132163460219523622374337122836272837600419043526041946521430524203125952061300681322,533711276346132151431228372804285236273643362820584307225931061362350219006700655759162431450604432620026052091726431026,533711276235132163461228372821283526021900670613523607223627006526191019503409255143223746360411,53371127634602195236273651433643,533711276346132158430219,533711276346132162530219,533711276346132151431228372804285236072262440613,533711276346122051430722,53371127634612205236273662350219,533711276346122052362736463607225843091762351321,533711276346132151431228372804285236273649413643,533711276235132158430722,5337132152361228585211276346273646360722372922125246021962260627361910192619041819120312605200650067283646311624313706045042121952380925383919373937,533713215236122837282128634606205135111958430722624428354435006500670330564802124640302359310425362812183122,5337132152361228372903126346112751430219625327364336071358431330006709175758102649410103604406135539,5337132152361228372911275143021963460418625327364336071358431330433318253343063400673443504325435952434152380065,533713216346122837282128523607225843062060530321463104133121142159450065553911273627,5337132152361228372911276346273646360219361910195852071352461927514313196244,533713215236122837290312585211275242273663460219423607133619,533713215236122837290312634611275143021962532736433607135843133000670917575810265539304046400440594516323932191353461330,533713215236122837290312634611275143021962532736433607135843133000670917575810265539304046400440543816323931010363642634595219365261404860360627,5337132152361228372903126346112751430219625327364336071358431330006709175758102655393040464004405945163239321913494113306364010353460641,53371321523612283729031263461127514302196253273643360713584313300067091757581026553930404640044054380613594513044554401349332634,5337132152361228372903126346112751430219625327364336071358431330006709175758102655393040464004405438061359450065635513045859143045544013534404183930183630211221,533713215236122837290312634611275143021962532736433607135843133000670917575810265539304046400440543806135945006563551304534601034554402439312423,53371321523612283729031263461127514302196253273643360713584313300067091757581026553930404640044054380613594500656355130458591430564804185346010360524013,5337132151431228,53371321523612285852112737280428,5337132152361228372911275143021949410713,5337132152361228584306343729112760390506,5337132152361228372903125852112736270411,533713216346122837282128523607226244062060532013,5337132163461228372911275143283650342734,5337132163461228372821285135283662440613,533713215244122858520722634611275547021960530613,533711195236122837291927634627364636021962260312,5337122837280722622603122635123963462228,5337122837280722622603122653222863462838,5337122837280428584328255236072259522518,533712283728042858432825523607226346111962440330,533712283728042858432825523607226346111962530330,533712283728042858432825523607226235033963530219,53371228372807225236042851352837,5236122851351119584307225345152363460615625300650067021256480605604213216260091749330102534410184537223744372837433704115547212960611927462903105938122936291119,523612285135111963461321593828355345102662530722006706134629,5236122851351119634613215345072262530212006706205042101858430065595004135344,523612285135111963460722584313215931162431220422534502126244062045372837433720346153220449413413646104115362,5236122851351119534507226346033035281928604204035843132146403023402316235952,523612285135111953450722634603306244152300671321584302126261061545372837433730374437,5236122851351119534507226346033035281928604204115843132146403023402316235547,5236122851351119634613215547283553371026625507220067061350423542494200655843,5236122851351119634607225345033035281928604204115843132146403023402316235952,5236122851351119534507226346033035281928584313214640303754463723402316236042041259520219624406204638,523612285135111963460722584313215345021262442835443510263553031000670613453726343729344329221322,5236122851351119634607225843132153450212624428354435102635530310006706134537263437293443,5236122851351119352819285843072259380219534503396253395363531321494106203820,5236122851351119534503306346132158430212624430446044072249410613564801030067,5236122851351119534503305843132163460212624430446044072249410613006700654537,5236122851351119534507226346033062443023006713214423162358520212564806346042,5236122851351119534507226346033058431321464030375446372360420411595206134023,5236122851351119534507225843152362530615634600650067021256480605352819285042,5236122851351119534507225843152363460615625300650067021235281928504210185941,5236122851351119534507226253033063461321006716245344304460440212585206344537,5236122851351119534507226253033058431321634616244941021253442835443506203544,5236122851351119534507226253033056481321634622370067021258430620433730373527,52361228513511196346072258431321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811443712065153070850340102,523612285135111963460722584313215931162431220422534502126253061300670065626106044537283743372238534410183743031060511322576038114437120651530708,5236122851351119634607225843132159311624312204225345021262530613006700656261060445372837433722385344101837430310605113225760381144371206,52361228513511196346072258431321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811,523612285135111963460722584313215931162431220422534502126253061300670065626106044537283743372238534410183743031060511322,5236122851351119634607225843132159311624312204225345021262530613006700656261060445372837433722385344101837430310,5236122851351119634607225345033058431321464030234023162356480212625306203527,5236122851351119634607225345033058431321624430446044021259520634006709254941,5236122851351119634607225345033058431321352821284640303960510212564839214046,5236122851351119634607225345033062441523584313210067021256480615504204255950,5236122851351119634607225345033062441523605130445144061500670065585206055034,5236122851351119634607225345033062531321006716245344304460440613504200655852,5236122851351119634607225345033062531321584316240067021256480620534428354435,5236122851351119634607225345033062531321564802125843223700670613534400656051,52361228513511196346072258431321593116243122042253450212625306130067006562610604453728374337223853441018,523612285135111963460722584313215931162431220422534502126253061300670065626106044537283743372238,5236122863460722513511195843132159382835533710264941061350423542,52361228634607225135111958431321593116243140283553371026372915314631,5236122851351119534507226244132936292835445104605160223954380627584102174135173461530330,523612285135111953450722634603303528192860420411584313215952021946403023402316235547061362550506,523612285135111963461321593828355345102662530722006706134933006533261926584304185042222843282128,5236122853451321634611275135021935282128622607220067273645360620,5236122853451321494107225135061363460065,523612285345132151351127634607226253273646360219352821285843062753460065006706053642272043280330,52361228513511195345072262441329584329374451062063530065564806053528192800670219,52361228513511196346132159382835534510266253072200670613493300653326192658430418462909255042222843282128453706043728042853462836,523612285135111963460722584313215931162431220422534502126253061300670065626106043528212853441206462913206032202932292229,523612285135111963460722584313215931162431220422534502126253061300670065626106043528212853441206605106235648034844231423,5236122851351119634607225843132159311624312204225345021262530613006700656261060435282128534412064629132060322029362922313231243157603139,523612285345132151351127634607226253273646360219352821285843062753460065494103210067010336191019,5236122851351119634607225843132159311624312204225345021262530613006700656261060435282128453728374337223853443811,5236122851351119634613215938283553451026625307220067061349332228384700654537282258520212605103105042192742352736,5236122851351119534507226346033035281928604204115843132159520219625309174640303953392239404606135759006500673922,52361228513511196346072258431321593116243122042253450212625306130067006562610604352821285344120646291320603220293629223132312431435331395438394655460405,52361228593811275345273645360722634602195143152356480615624404186042184249420330443023304234132158520065615319133820060520130513,523612285938112753452736453607226346021951431523564806156244041860421842494203304430233042341321585200655242101857172237554714220067212938453720,52361228534513214941072251350613352821285843006563461119,5236122851351119534507226244132958432937445806206353006556481018,523612285345132163461127513502193528212862260722605104185843062036271827,52361228534513216346112751350219352821286226072200672736605103124536061358430065,52361228534513216346112751350219352821286226072200672736463604115852062052460065,52361228534513215135112763460722625327364636021935282128584306275346006549410321435319290067010350422720,523612285135111953450722624413295843293744510620635300655648060535281928533802194941091751421913,5236122851351119634613215938283553451026625307220067061349330065332619265843041846290925504222284328212845370604534613203728354260421836,523612286346072251351119584313215931162431220422534502126244062000672204,52361228513511195843072263461321593828355337102662532634,523612285135111958430722634613215345021262442835443510263553031000670613453726343729344329221322,52361228513511195345033060420411,52361228513511196346132153450722625302120067062060510065,5236122851351119534507226244132958432937445106206353006500672056,52361228513511195345072235281928,5236122851351119634607225345033062441523006713215843021235281928,52361228513511195843072263461321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811443712065153070850340102,5236122851351119584307226346132153450212624428354435102635530310006706134537263437293443,523612285135111953450722584315236346061562530065006702123528192856481018,5236122851351119534507226346033062531321006716245843021260420102,5236122851351119534507225843152363460615625300650067021249330605,523612285135132163460722534506136253006500672835533509176053102635420310626002125843263443331127362704115952172557591227,523612285135111953450722584315236346061562530065006702123528192849331018,523612285135111953450722634603306244152344302330,52361228513511195345072263460330624430230067132156480212,523612285135111963460722534503306253132160420418,52361228513511195345072263460330624415230067132162610615,52361228513511195345033035281928,5236122851351119534507225843152335281928,52361228513511195843072263461321534502126244283544351026355303100067061345372634,523612285135111953450722634603306244152300671321584302126261061544302330,523612285135111963460722584313215931162431220422534502126244062035282128,5236122851351119634607225843132159311624312204225345021262530613006700656261060445372837,523612285135111963460722584313215931162431220422534502126253061360510065,523612285938112753452736453607226346021946291321,5236122851351119634613215547283562551026,5236122851351119534503305843132163530722,523612285135111953450722634603306244302360511321,523612285345132163461127513502193528212862532736,52361228513511195843072235281928,52361228513511196346132158430722,52361228513511196346072235281928,523612285135132158430722534511276346021935282128,523612285135132163460722534506136253006500672835533509173553021258521018,523612285938072258431321,523612285135111963461321593828355337102658520722625303100067021246290103,523612285135111963461321593828355852102653370722625303100067021257591927,52361228513513213528212859380620382004205345033058430722,5236122851351321584311193528212859380620382004205345033063530212,523612285135111958430722352819286346021953451523564806156244006500670330,523612286346072251351119584313213528212859380620382004205345006556480330,5236122851351119634607225938283553451026493313215843063462530310,523612285135111963460722352819285938021958431321534506203820042062530917,523612285135132158431119534502126346072262530620006700655042212936291229352829465346202959502228,523612285135111953450330352819286346132158430219624430446044061349410722,523612285135111953450330604204116346132162443044424407225852021200670620,523612285135132153451127352821285843021949410722634609176244273544581523,523612285135111935281928584307225938021953450339634601035648394660461321624406203831162431401934445805064941341900671531,523607225135132158431228634628355337063462352237006737435043342046311624313700656032143037201120,52360722513513216346122853450613625300650067283553350917605110263553031059521037515926344629112754463758,52360722513513216346122853450613625300650067283553350917584310263544021245370310372922284933263343281028573311276053040259452736,52360722513513216346122853450613625300655042112700672736453602196261101858430310595028354235192560330103,5236072251351321634612285345061362530065504211270067273645360219626116245843101835282228,5236072251351321634612285345061362530065504211270067273645360219595010185843031062610103534428354235192546292212614513314548143060321624,523607225135132163461228534506136253006500672835533509176051102635530310595213206260041349332634,523607225135132163461228534506135042112736270065,52360722513513216346122853450613625300650067283553350917355302125843101845370310,52360722513513216346122853450613625300650067283553350917605310263544031049330212626026345852,52360722513513216346122853450613584300654941112735282228624427364536021900671018626103104451284360441523,5236072251351321634612285345061362530065006728355843091753351026355303104941112736271327503427205950041341332633433320343318,523607225135132163461228534506136253006500671119584302126051101862600310504213204941010359500413,523607225135132163461228534506136253006558521127362713270067021950422836453627364636,5236072251351321584312286346283553450917623511270067102635420310453727364636021959451936453601033729223743371037364504606260061354463723,5236072251351321584312286346283553450917623511270067102635530310362704606260,5236072251351321634612285345061335282128624400650067021759521127445322375843032136271727463604185758,52360722513513216346122853450613625300655042021200672237605111275950101836271827465237225843031052462835,523607225135132163461228534506136253006500672835533509173553021260511127,52360722513513216346122853450613625300650067283553350917584310263542,5236072251351321634612285345061362530065006728355335091760531026354403104933263458521127,52360722513513216346122853450613625300650067283558430917533510263542031042510212,523607225135132163461228534506136253006500672835584309175335102635440310605111273627132749330212,5236072251351321634612285345061362530065504211270067273645360219626116245950101849410310534401035852,523607225135132158431228634628355345091762351026354402124537112736282735445121290067062043530065,523607225135132163461228534506136253006500672835533509175843102635440212453703106051162437292228515328435043,523607225135132163461228534506136253006500672835533509175852101835530212504203105950112757590103564822284941,523607225135132163461228534506136253006558521127362713270067021949410925605104136260060452621624595228364536,523607225135132163461228534506136253006558521127362713270067021956480413504228364536193659503653605310185022,52360722513513216346122853450613625300650067283553350917504202125950112749331018584327364536031036281227282127216004,52360722513513216346122853450613625300655852112736270217006717276051101850342737352804285335281035443752595203124537,5236072251351321634612285345061358430065625328355335091700671026354403104941112736271327453702125938263441342734372912272922,52360722513513216346122853450613625300655042112700672736453602195843101846290310593828352919,523607225135132163461228534506136253006500672835533509173544021250421127595010264933,523607225135132163461228534506136253006500672835533509173544021258521127504210264933,523607225135132163461228534506136253006500672835533509175042101859500212585211273544,523607225135132163461228534506136253006500672835533509175042101858520310595002126053,523607225135132163461228534506136253006500672835533509175042101835440212595003106053,523607225135132163461228534506136253006500672835533509175852101835440310504211275950,523607225135132163461228534506136253006500672835533509175852101850420310595002123544,523607225135132163461228534506136253006550421127006727364536101860510219626013205843,523607225135132163461228534506136253006550421127006727364536101860510219594503105843,523607225135132163461228534506136253006550421127006727364536101860510219515003105938,523607225135132163461228534506136253006550421127006727364536101858430219593803104629,523607225135132163461228534506136253006550421127006727364536101858430219462903105938,523607225135132163461228534506136253006550421127006727364536101859380219462919293829,523607225135132163461228534506136253006550421127006727364536101859380219584303175759,523607225135132163461228534506136253006550421127006727364536101859380219604403176259,523607225135132163461228534506136253006558521127362713270067021950421018595003106051,5236072251351321634612285345061362530065585211273627132700670219504210183528222859501430,523607225135132163461228534506136253006558521127362713270067021950421018605128364536,523607225135132163461228534506136253006558521127362713270067021949410925504228364536,523607225135132163461228534506136253006558521127362713270067021949410925564804136051,5236072251351321634612285345061362530065585211273627132700670219564804134941092550422836,523607225135132163461228534506136253006558521127362713270067021956480413605121293528,523607225135132163461228534506133528212862440065006716245843111959520605605113205761,523607225135132163461228534506133528212862440065006716245843111950420339564839466046,523607225135132163461228534506133528212862440065006716245843111956480321504202124629,523607225135132163461228534506133528212862440065006716245042132060510321595002125852,523607225135132163461228534506133528212862440065006716245042132056482237443728374652,523607225135132163461228534506133528212862440065006716245042132059500339564839466046,523607225135132163461228534506133528212862440065006716245648060550422237595003306051,523607225135132163461228534506133528212862440065006716245648060558431119504213206051,5236072251351321634612285345061335282128624400650067162456480605605113205843021749411127,523607225135132163461228534506135843006562532835533509173553102600670310494111273627,523607225135132163461228534506135843006562532835006709176051102649332634433702125335,523607225135132163461228534506135843006562532835006709175335102635440310453702126051,5236072251351321634612285345061358430065625328350067091749331127533502193627132760530411,523607225135132163461228534506135843006562532835453710263729222843260317264302190067,523607225135132163461228534506135843006562532835453710264326223700673720262011205335,523607225135132163461228534506135843006562532835453710260067091749330310332622375335,52360722513513216346122853450613625300650067283553350917504202124933101858430310595011273628,52360722513513216346122853450613625300650067283553350917584310263553031049411127362713276004,52360722513513216346122853450613625300655042112700672736453602196261101858430310534419344453,52360722513513216346122853450613625300655042112700672736453602196261101853440310494101035950,52360722513513216346122853450613625300655042112700672736453602196261101853440310595001034941,52360722513513216346122853450613625300655852112736270217006717275042101859500310575901035648,5236072251351321634612285345061362530065504211270067273645361018584302196044031762602835423501034451,5236072251351321634612285345061358430065625328355335091700671026354403104941112736271327503427135950,5236072251351321634612285345061358430065625328355335091760511026354403100067112736271327626002124337,5236072251351321634612285345061358430065625328355335091760511026354403100067112736271327433702126260,523607225135132163461228534506136253006558521127362702173528042827192819006706045042172760511018423419335158,523607225135132163461228534506136253006558521127362702173528042800671727605110185034271245372820595020346259,523607225135132163461228534506136253006558521127362702173528042800671727605110185034271245372820494103106260,523607225135132155471228634606345952341362550065006711196051021250421018584303175238283546523542,52360722513513215547122863460634595234136255006500671119605102125042101862600317525901035950171058431927,52360722513513215547122863460634595234136255006500671119605102125042101862600317534501035243192736270327,5236072251351321554712286346063459523413625500650067111960510212504210186260031752381624584304033528192851500310,523607225135132155471228634606345952341362550065006711196051021250421018626003175238162458522232382901035758040555483222,52360722513513215345122858431127634602196253273646362835,52360722513513216346122853450613625300650067283553350917355302125648101850420310585211275950273646360103,5236072251351321634612285931283558430917493311275345273660360436,52360722513513216346122853450613625300650067283553350917354202125843102645372634372934432922122250431127,52360722513513216346122853450613625300650067283553350917605310263542031042510212504201035950112762591046534627365036222849331322,5236072251351321634612285843283553450917623511270067102635420310453727364636021959451936453601033729223743371037493306133326172636450065,523607225135132153451228634611274941021936270925,52360722513513215345122858431127352821286346021949412736,52360722513513216346122859312835533710265843263443530212534706136235031060530065,52360722513513216346122859312835584309174933112753452736453604113122152246520219523511046253193633250102533221293518061318030403,5236072251351321634612285345061362530065006728355335091735420212626110264537031037292228584328435043112736282735,523607225135132163461228534506136253006500672835533509176053102635420310584311274941021242512736453601035945121846291835514435455445132057600413,523607225135132163461228534506136253006500672835533509176053102635420310425102125042010359501127493326346259273650362228536217255137035962591430374415314435313946291229,5236072251351321584312283528212859310613534500656244162431381127362702196346132700672836,52360722513513215843122863462835533706346235223700673743504334203526031226441219593120133113041362610065,523607225135132158431228352821285931061353450065624416243138112736270219635313270067283645361936,523607225135132163461228534506136253006500672835533509176053102635420310425102125042010359501127493326346259273650362228536113225137212936501227,5236072251351321584312286346283553370634623522370067374350433420352611192644021260511624626110185153031046291229362920136160041144510104,523607225135132153450219634612285843062035272013,5236072251351321534502196346223758521228624414300067062049410925525800655843101835282128,52360722513513215345021963462237362806345852212835281913,5236072251351321634612285843283553450917623511270067102635420310453727364636021936191019605306133729221243370065626019375337041159450604,523607225135132163461228534506136253006500672835533509176053102635420310626002125843263443331127362704115952172552611227,523607225135132163461228534506136253006500672835533509176053102635420310626002125843263443331019595204025759021033271227,5236072251351321634612285345061362530065006728355335091735530212564811273627122750342737494104606260031260360103,5236072251351321634612285345061362530065006728355335091735421127584310263627031042511327605304114537021249410103,52360722513513215843122835282128593106135345006562441624313811273627021963531327605228364536193600673653,5236072251351321534512285843112735282128624402196346273544510620,5236072251351321634612285345061362530065006728355335091735530212564810185852031050421127575818265950273646360103,5236072251351321634612285931283553371026493311193326192658430418,5236072251351321634612285931283558430917493311275345273645360411605306135335021962440065,5236072251351321634612285931283558430917493311275345273645360411554722286255063431523443,5236072251351321634612285345061362530065006728355335091760531026354203105843112749410212362712274251223743372737,5236072251351321634612285931283558430917493311275345273645360411312215224652021952351104362821286028032128040104,52360722513513216346122853450613625300650067283553350917354202126261102645370310372922285843284350431127425101036044152359240605,52360722513513216346122853450613625300650067283553350917354202126261102645370310372922285843284350431127594527364536010342511218,52360722513513216346122853450613625300650067283553350917605310263542031042510212504201035950112749332634625927365036222853621725453728385852212936500319,523607225135132158431228634628355337063462352237006737435043342035261119264402126051162462611018462912293629201359450310,52360722513513215345021963461228585215236253061500670065,5236072251351321534502196346122858430620575828356235006545372129,523607225135132153450219634622375852122862441430564809250067061352580065,52360722513513215345021963462237585212286244143000670620604209254941153146612533,523607225135132163461228534506136253006500672835533509176053102635420310626002125843263443331127595204025759060352611725,52360722513513216346122853450613625300650067283553350917605310263542031062600212584326344333112736270411494117255952344150412237,5236072251351321634612285345061362530065006728355335091760531026354203106260021258432634433310195952040257590210526117254629195554461229,523607225135132163461228534506136253006500672835533509173553021256481127362712275034273749410460536003125852060359501725,52360722513513216346122853450613625300650067283553350917355302125648112736271227503427374941046062600312595006035852374350430343,523607225135132163461228534506136253006500672835533509173542112758431026453727366036031037290436,523607225135132163461228534506136253006500672835533509173553021256481018585203105042112759502736,523607225135132163461228534506136253006500672835533509173544021260531127,523607225135132163461228534506135843006562442835,52360722513513215843122863462835534509176235102635421127,52360722634612285135111958431321593828355337102660510212,5236072251351321534512286346061362530065584328355335091749411127,523607225135132163461228534506135843006559521127,5236072251351321634612285345061362530065504211270067273645360219626110185843031035282228,52360722513513216346122853450613494100655843112736272237,52360722513513215843122859310613,523607225135132163461228534506136253006500672835533509176051102635440310,523607225135132163461228534506136253006535282128,5236072251351321634612285345061362530065504211270067273645360219626110185843031053620103,523607225135132163461228534506133528212862440065006716245648060559521320,523607225135132153450219634622373628063459523752,5236072251351321634612285345061335282128624400650067162460510321,5236072251351321534502196346122862530620,52360722513513216346122853450613625300650067283558430917533510263544031049411127362713275034271345370219,52360722513513216346122853450613625300650067283558521026,5236072251351321534502196346223762441228,52360722513513216346122853450613625300655042112735282228,52360722513513216346122853450613352821286244006500671624564806055843111960511320,5236072251351321634612285345112735282128,52360722513513216346122853450613625300650067283553350917355302125843101846290310,5236072251351321634612285345061362530065585211273627132760511018,5236072251351321634612285345061362530065006728355843091753351026354203106053112762600411,52360722513513216346122853450613625300650067283553350917605310263544031062600212,52360722513513215843122835282128593106135345006563461624,52360722513513216346122853450613625300655042112700672736453602196261101859500310,52360722513513216346122853450613625300655852112736271327006702194941092535282128,5236072251351321634612285345061362530065504211270067273645361018584302195938031756482237,523607225135132163461228534506136253006500671119584302126051101850420310,52360722513513216346122853450613625300650067283558430917533510263544031060511127362713274337021237271227,5236072251351321634612285345061362530065006728355335091735530212564811273627122750421026,5236072251351321634612285345061362530065585211273627132749412835,52360722513513216346122853450613625300650067283558430917533510263553031060510212,5236072251351321634612285345061362530065006728355335091735421127584310263627031045370212,52360722513513216346122853450613625300650067283553350917354202125843102660530310,52360722513513216346122853450613625300650067283546290212,523607225135132163461228534506133528212862440065006716245843111962610321,5236072251351321634612285345061362530065006728355335091756480212,52360722513513216346122853450613625300650067283560331018,523607225135132158431228634628355345091762351127006710263553031046290219,523607225135132158431228634628355337063459311026,523607225135132163461228534506135843006560511127,523607225135132153451228584311276346021962442835,523607225135132163461228534506136253006500672835533509173553021258521018,52360722513513215843122859310613352821285345162431380065634611195648033062443044,52360722513513216346122853450613585200656253112736270217006717275042101859500310,5236072251351321634612285547063459523413625500650067111960510212584328356259102649332634433703173722122246290103,523613215843072253371228593106133729221231130413543809176039006563461127624415230067,52361321533712285843072237282128634606206244006500671119435303394629393259310212,523613215843072253371228372821286346062062440065006711195648,523613215843072253371228593106133729221231130413634600656244,523613215843072253371228372922126346112736270627624402195938,523613215843072259310613533700653729222831130413605228435243,523613215843072259310613534500656346122862441624313811273627,523613215843072259381228534506346353006553471127494127364134,523613215843072259381228634606346044112736270065494134434443,523613215843072259381228432602175345111926430634635300655347,5236132158430722593106136346122853450065624411273140162400671018462903104047,5236132158430722593106136346122853450065624411273140162400671018493303104629,52361321584307225337122862441127372821286346273544530634,52361321584307225337122859310613372922123113041354380917634611274353006551430219554710186255172500670317,5236132158430722533712286244112736270627372922126039270663460219,5236132158430722533712285931061337292212311304135438091763461127624427364353133460523450,52361321584307225337122859310613372922123113041354380917634611274353006551430219494114225547121862552229362903125042120500670532,52361321533712285843072237292212634611274326091726200620292000655143041862441820006702196261162459452736463619135438101860321222,523613215337122858430722372922126346112743260917262006202920006551430418593818505759273559515018625312226059223759410604,5236132153371228584307223729221263461127432609172620062029200219594527364636212936191019,523613215337122858430722372922126346112743260917262006202920006551430418593818505759273559515018564812226059223759410604,52361321533712285843072237292212634611274326091726200620292000655143041862441820006702196261162459452736433612224552223744372837,523613215337122858430722372922126346112743260917262006202920006551430418624418200067021962611624594527364636191354381018364620114451031060441222,523613215843072253371228593106133729221231130413543809176346112743530065514302194941142255471218504217256248222936292533,5236132158430722533712285931061337292212311304135438091763461127435300655143021949411422554712186255222936290312554812050067052350421624,523613215843072253371228593106133729221231130413543809176346112743530065514302194941142255471218625522293629031250421205605217254133273553593542,5236132163461228,523613215843072253371228593106133729221231130413543809176039006562441127,523613215843072253371228624411273728212844260219,5236132158430722533712285931061337292212311304135438091760521127,523613215843072253371228593106133729221256400065,5236132158430722593106135337006556401228,523613215843072259310613533700653729222831522843,5236132158430722593812284326021749410613,5236132158430722533712283728212862441127,5236132153371228584306343728212862440722494134435043006563530212,5236132153371228372821286244072263460620605320135135021935280428,5236132153371228584307226244112737282128593103214426021963460613006700654941273526191019,51351127584302195547152362550615634612200067072450420065,51351321584312285236072235282128593106135345006562440605634611190067033956483946604602123140120649410925,513513215843072263460634605100654941344351431018534503106253223743511228524437315034283551351046554604225758314661620212564046293537221340321430,513511276346072252362736463613215843021953370634361912196004050459522129,51351321584311276346021955471228352821285236273562550722006706135931006546290321543822392939213960523921,51351321584311276346021955471228352821285236273562550722006706135931006546290321534522122919101931130413605101025042121845371334,51351321584312285236072263462835533706346235223700673743504334203544021257580065605316246260112746292736433614305952122936292027523427345834041334360917,513511275843021955471523625506156346072453452430006700654353122052362736,5135132158431228523607226346283553370634623522370067374350433420354402125758006560531624553912224629222859521127,51351321584306345337071363460065523612286244112700672835443527364636021949413443504309173619131959450411413319253549102657582535453621294935113536293537,51351127584302195547152362550615634607245345243000670065575813215244122835282128453728374437046062603036463619365945033960440104,5135112758430219554715236255061563460724534524300067006543531220524410184537302456481422494124145945132150342129635603213426193646362736,513513215843112763460219554712283528212852362736463607226255062736422718432800652818046061600918593806044252222855280428606119365758282653453619494103216153214941332634,51351321584311276346021955471228352821285236273646360722625506273642271843282228552819342846034859520413,5135132158431127634602195547122835282128523627364636072262550627364227184328222855280348593804225345010460320428322800655760225028325043,513513215843112763460219554712283528212852362736463607226255062736422718432822285528034859381934281000654941185461540418,513511275843021955471523625506156346122000670724523627364636193659241524,51351321584306345337071363460065523612286244112700672835443527364636021949413443504309173619131960040604355321295931042031450321,513511275843021963461321554712283528212852362736463607226255062736422718432822286028042855280065593819345760342860280321282006050067162420520103,513513215843122852360722634628355337063462352237006737435043342035440212575800656053162455391222393122285337152358420925,5135112758430219554715236255061563460724534524300067006557581321504212285950010243331018,51351127584302195547152362550615634607245345243000670065575813215244122835282128595206054537283744373036,51351127584302195547152362550615634607245345243000670065435312205244101845373024443603393628394655461929,5135112758430219554715236255061563460724534524300067006543531220524410184537302456481422575824145945041249410310,5135132158431127634602195547122835282128523627364636072262550627364227184328006528180460616009185938060442522228606119345537283847381430,513511275843021955471523625506156346072453452430006700654353122052441018453730245648142249412414575813295343143163560310,51351127584302195547152362550615634607245345243000670065435312205244101845373024564814224941241459451321575804125343142946292029,5135112758430219554715236255061563460724534524300067006543531220524410184537302456481422494124145945132150342129455214314840314655461632,5135132158431127634602195547122835282128523627364636072262550627364227184328006528180460616009185938060442522228552804286061193657582826494103305337303954463646,513513215843112763460219554712283528212852362736463607226255062736422718432800652818046061600918593806044252222855280428606119365758282653453619615303215857265064582139,513513215843072253371127,5135132158431228523611195345021263460722595206206244283544352129006700656051162457610605,513513215843112763460219554712283528212852362736463607226255062736422718006728364333006562610605422718273327041827440330,5135132158431127634602195547122835282128523627364636072262550627364227184328222855280348281910196004010459451632576004606160184554453240,6346122851351119523613215938283558430722534510266253061300670212,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238605121295547383057602936603612063604130435270422,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238534410183743031060511322576038114437120651530708,6346122852360722513511195843132159311624312204225345021262530613006700656261060445372837433722385344101837430310605113225760381144371206,6346072251351127523627364636132158430219554706273642271359380065625512200067162456482129384503306356010357590605,6346122852360722593803305135132158432835534522286235283845381119354430446044062038302130443000650067041230511211,634612285236072259380330513513215843283553452228623528384538111900670613564804114629021235443044,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238534410186051031037431322576038115153152346291229362922135339071556400917,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238605121295547383057602936463630233646133446402321375212064941345260520452,63461228523607225135111958431321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811,6346072251351127524402195547122835282228625513290067061358430321593114223152041246610065,6346072251351127524402195547122835282228625513290067061358430321494100655952142243282128524310264640152357590103543829384738281440460412,6346072251351127524402195547122835282228625513290067061358430321494100655952142243282128575904124640282152451936,63460722513511275244021955471228352822286255132900670339584328435043041257580613604201026261006542333948593148556355133146311624,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238534410183743031060511322,6346122852360722513511195843132159311624312204225345021262530613006700656261060445372837433722385344101837430310,6346122852360722513511195843132159311624312204225345021262530613006700656261060445372837433722386051212955473830576029366036120636041304,634612285236072259380330513513215843283553452228623528384538063400670065362834435043021728213021351710176033042262610604,634607225135112752362736463613215843021955470634625504250067344350432543594522395759394559434560,63461228523607225135111958431321593116243122042253450212625306130067006562610604453728374337223853441018,63460722523612285135111958431321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811443712065153070850340102,63460722513511275244021958431321554706136255122835282128443627364636041853450065006719366036183645360321593801035759091738290605,63461228523607225938033051351321584328355345222862352838453811193544304460440620554702120067006557591222,63461228523607225938033051351321584328355345222862352838453811190067061356480411626111384353382053470065,6346122852360722593803305135132158432835534522286235283845381119006706135648041146290212604630236260010435440065,63461228523607225135111958431321593116243122042253450212625306130067006562610604453728374337223860512129554738305760293646363023494112225346034836530460,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238605121295547383057602936463630233646133446402321374321225346122749413443,63460722513511275244021955471228352822286255132900670613584303215931142231520412603328183326121143331812,63460722513511275244021955471228352822286255132900670613584303214941006559521422575804125034284352432734,63460722513511275236273646361321584302195547062736422713593800656255122000671624564821293845033063560103494104124328130428220422,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238,6346122852360722513511195843132159311624312204225345021262530613006700656261060445372837,63461228523607225135111958431321593116243122042253450212625306130067006562610604453728374337223860512129554738305760293660361206,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238605121295547383057602936,63461228523607225135111958431321593116243122042253450212625306130067006562610604,634612285135111960512836,6346122851351119523613216051072258520212,6346072251351127523627364636132149410613,6346122851351119534507225236132162442835,63461228523607225135111958431321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811443712065153070850340102,6346072251351127524402195843132155470613625512283528212844362736463604185345006500671936453606044333182633432618605303215945010357592139,634612285236072259380330513513215843283553452228623528384538111935443044604406205547021200670065576104254337203461570604494134136261122237521523";
+        InitBook.Str = "533713296346021958430722622619364636293637293643292204225243091726441228,5337132963460219623507224631122837281925352611192819101926531624314629374629062751432720543800650067,533713296346021958430722622619364636293637293643292204225243061360530065594512280068,5337132963460219622607225244062751430065006712205852271860511624564819134436,53371329634602195236293646360627364227185843072260530065594512280068,5337132963460219622609172633102633420722006706274933010251431220523627183325180956480065594506053629094529224538602805212215041355471929286021236355071558522944605303485548131248553847,5337132963460219622609172633102633420722006706274933010251431220523627183325180956480065594506053629094529224538602805212215041355471929286021236355071558522944605103485548445448555439,5337132963460219523629364636062736422718584307224328006559311854615354183122152260520605536019296253111928180918,53371329634602195236293646360627364227185843072243280065593118546153541831221522605906055360192959382923,533713296346021962260917263310263342072200670627493301025143122052362718332518095648006559450605362909452922453860280521221504135547192946292129283611273660034847382931635648393831396042601337566337386261383163623128626307155841020761451506,5337132963460219623506275143072252440065006712204933092562610321604204123521122142211421,53371329634602195236293646360627364227185843072243280065622622283728192928200440605311190067293956483954,533713296346021962350627514307225244122837282228604200653528192542600428,5337132963460219622609172633102633420722006706274933010251431220523627183325180956480065594506053629094529224538602805212215041355471929462921292836112736603824626103485852132252620205433526344233050457582931,533713296346021962260917263310263342072200670627493301025143122052362718332518095648006559450605362909452922453860280521221504135547192946292129283611273660382462612415422829316355263460441322,5337132963460219622609172633102633420722006706274933010251431220523627183325180956480065594506054631050654382936433616243114061442140714584304056261263443280537,53371329634602195236293646360627364227185843072243280065593118546153541860520605312215225360192949331119,5337132963460219523629364636062736422718584307224328006559311854615354186052060553601929605911193122152228180918,533713296346021952362936463606273642271858430722432800655931185461535418605206055360192931221522,5337132963460219622609172619121958431422,53371329634602195843072256480634,533713295843021956480627,5337132958430219634607225236293643280627,533713295843021963460722523629364636063462262237,5337132963460722462912202946223751351119,533713296346021962260722524406275143006556481228,533713296346021962350722524406275843006543282228,533713296235072258430627,533713295438293862531430373004406162122852360330,533713295438293862531430372912205236021929200620,533713296346021952362936463606273642271860531220,5337132963460219584307226226193646362936372936432922042252430917263506135945111935441228006700656261060545362238,53371127623507225843132163460219523622374337122836272837600419043526041946521430524203125952061300681322,533711276346132151431228372804285236273643362820584307225931061362350219006700655759162431450604432620026052091726431026,533711276235132163461228372821283526021900670613523607223627006526191019503409255143223746360411,53371127634602195236273651433643,533711276346132158430219,533711276346132162530219,533711276346132151431228372804285236072262440613,533711276346122051430722,53371127634612205236273662350219,533711276346122052362736463607225843091762351321,533711276346132151431228372804285236273649413643,533711276235132158430722,5337132152361228585211276346273646360722372922125246021962260627361910192619041819120312605200650067283646311624313706045042121952380925383919373937,533713215236122837282128634606205135111958430722624428354435006500670330564802124640302359310425362812183122,5337132152361228372903126346112751430219625327364336071358431330006709175758102649410103604406135539,5337132152361228372911275143021963460418625327364336071358431330433318253343063400673443504325435952434152380065,533713216346122837282128523607225843062060530321463104133121142159450065553911273627,5337132152361228372911276346273646360219361910195852071352461927514313196244,533713215236122837290312585211275242273663460219423607133619,533713215236122837290312634611275143021962532736433607135843133000670917575810265539304046400440594516323932191353461330,533713215236122837290312634611275143021962532736433607135843133000670917575810265539304046400440543816323931010363642634595219365261404860360627,5337132152361228372903126346112751430219625327364336071358431330006709175758102655393040464004405945163239321913494113306364010353460641,53371321523612283729031263461127514302196253273643360713584313300067091757581026553930404640044054380613594513044554401349332634,5337132152361228372903126346112751430219625327364336071358431330006709175758102655393040464004405438061359450065635513045859143045544013534404183930183630211221,533713215236122837290312634611275143021962532736433607135843133000670917575810265539304046400440543806135945006563551304534601034554402439312423,53371321523612283729031263461127514302196253273643360713584313300067091757581026553930404640044054380613594500656355130458591430564804185346010360524013,5337132151431228,53371321523612285852112737280428,5337132152361228372911275143021949410713,5337132152361228584306343729112760390506,5337132152361228372903125852112736270411,533713216346122837282128523607226244062060532013,5337132163461228372911275143283650342734,5337132163461228372821285135283662440613,533713215244122858520722634611275547021960530613,533711195236122837291927634627364636021962260312,5337122837280722622603122635123963462228,5337122837280722622603122653222863462838,5337122837280428584328255236072259522518,533712283728042858432825523607226346111962440330,533712283728042858432825523607226346111962530330,533712283728042858432825523607226235033963530219,53371228372807225236042851352837,5236122851351119584307225345152363460615625300650067021256480605604213216260091749330102534410184537223744372837433704115547212960611927462903105938122936291119,523612285135111963461321593828355345102662530722006706134629,5236122851351119634613215345072262530212006706205042101858430065595004135344,523612285135111963460722584313215931162431220422534502126244062045372837433720346153220449413413646104115362,5236122851351119534507226346033035281928604204035843132146403023402316235952,523612285135111953450722634603306244152300671321584302126261061545372837433730374437,5236122851351119534507226346033035281928604204115843132146403023402316235547,5236122851351119634613215547283553371026625507220067061350423542494200655843,5236122851351119634607225345033035281928604204115843132146403023402316235952,5236122851351119534507226346033035281928584313214640303754463723402316236042041259520219624406204638,523612285135111963460722584313215345021262442835443510263553031000670613453726343729344329221322,5236122851351119634607225843132153450212624428354435102635530310006706134537263437293443,5236122851351119352819285843072259380219534503396253395363531321494106203820,5236122851351119534503306346132158430212624430446044072249410613564801030067,5236122851351119534503305843132163460212624430446044072249410613006700654537,5236122851351119534507226346033062443023006713214423162358520212564806346042,5236122851351119534507226346033058431321464030375446372360420411595206134023,5236122851351119534507225843152362530615634600650067021256480605352819285042,5236122851351119534507225843152363460615625300650067021235281928504210185941,5236122851351119534507226253033063461321006716245344304460440212585206344537,5236122851351119534507226253033058431321634616244941021253442835443506203544,5236122851351119534507226253033056481321634622370067021258430620433730373527,52361228513511196346072258431321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811443712065153070850340102,523612285135111963460722584313215931162431220422534502126253061300670065626106044537283743372238534410183743031060511322576038114437120651530708,5236122851351119634607225843132159311624312204225345021262530613006700656261060445372837433722385344101837430310605113225760381144371206,52361228513511196346072258431321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811,523612285135111963460722584313215931162431220422534502126253061300670065626106044537283743372238534410183743031060511322,5236122851351119634607225843132159311624312204225345021262530613006700656261060445372837433722385344101837430310,5236122851351119634607225345033058431321464030234023162356480212625306203527,5236122851351119634607225345033058431321624430446044021259520634006709254941,5236122851351119634607225345033058431321352821284640303960510212564839214046,5236122851351119634607225345033062441523584313210067021256480615504204255950,5236122851351119634607225345033062441523605130445144061500670065585206055034,5236122851351119634607225345033062531321006716245344304460440613504200655852,5236122851351119634607225345033062531321584316240067021256480620534428354435,5236122851351119634607225345033062531321564802125843223700670613534400656051,52361228513511196346072258431321593116243122042253450212625306130067006562610604453728374337223853441018,523612285135111963460722584313215931162431220422534502126253061300670065626106044537283743372238,5236122863460722513511195843132159382835533710264941061350423542,52361228634607225135111958431321593116243140283553371026372915314631,5236122851351119534507226244132936292835445104605160223954380627584102174135173461530330,523612285135111953450722634603303528192860420411584313215952021946403023402316235547061362550506,523612285135111963461321593828355345102662530722006706134933006533261926584304185042222843282128,5236122853451321634611275135021935282128622607220067273645360620,5236122853451321494107225135061363460065,523612285345132151351127634607226253273646360219352821285843062753460065006706053642272043280330,52361228513511195345072262441329584329374451062063530065564806053528192800670219,52361228513511196346132159382835534510266253072200670613493300653326192658430418462909255042222843282128453706043728042853462836,523612285135111963460722584313215931162431220422534502126253061300670065626106043528212853441206462913206032202932292229,523612285135111963460722584313215931162431220422534502126253061300670065626106043528212853441206605106235648034844231423,5236122851351119634607225843132159311624312204225345021262530613006700656261060435282128534412064629132060322029362922313231243157603139,523612285345132151351127634607226253273646360219352821285843062753460065494103210067010336191019,5236122851351119634607225843132159311624312204225345021262530613006700656261060435282128453728374337223853443811,5236122851351119634613215938283553451026625307220067061349332228384700654537282258520212605103105042192742352736,5236122851351119534507226346033035281928604204115843132159520219625309174640303953392239404606135759006500673922,52361228513511196346072258431321593116243122042253450212625306130067006562610604352821285344120646291320603220293629223132312431435331395438394655460405,52361228593811275345273645360722634602195143152356480615624404186042184249420330443023304234132158520065615319133820060520130513,523612285938112753452736453607226346021951431523564806156244041860421842494203304430233042341321585200655242101857172237554714220067212938453720,52361228534513214941072251350613352821285843006563461119,5236122851351119534507226244132958432937445806206353006556481018,523612285345132163461127513502193528212862260722605104185843062036271827,52361228534513216346112751350219352821286226072200672736605103124536061358430065,52361228534513216346112751350219352821286226072200672736463604115852062052460065,52361228534513215135112763460722625327364636021935282128584306275346006549410321435319290067010350422720,523612285135111953450722624413295843293744510620635300655648060535281928533802194941091751421913,5236122851351119634613215938283553451026625307220067061349330065332619265843041846290925504222284328212845370604534613203728354260421836,523612286346072251351119584313215931162431220422534502126244062000672204,52361228513511195843072263461321593828355337102662532634,523612285135111958430722634613215345021262442835443510263553031000670613453726343729344329221322,52361228513511195345033060420411,52361228513511196346132153450722625302120067062060510065,5236122851351119534507226244132958432937445106206353006500672056,52361228513511195345072235281928,5236122851351119634607225345033062441523006713215843021235281928,52361228513511195843072263461321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811443712065153070850340102,5236122851351119584307226346132153450212624428354435102635530310006706134537263437293443,523612285135111953450722584315236346061562530065006702123528192856481018,5236122851351119534507226346033062531321006716245843021260420102,5236122851351119534507225843152363460615625300650067021249330605,523612285135132163460722534506136253006500672835533509176053102635420310626002125843263443331127362704115952172557591227,523612285135111953450722584315236346061562530065006702123528192849331018,523612285135111953450722634603306244152344302330,52361228513511195345072263460330624430230067132156480212,523612285135111963460722534503306253132160420418,52361228513511195345072263460330624415230067132162610615,52361228513511195345033035281928,5236122851351119534507225843152335281928,52361228513511195843072263461321534502126244283544351026355303100067061345372634,523612285135111953450722634603306244152300671321584302126261061544302330,523612285135111963460722584313215931162431220422534502126244062035282128,5236122851351119634607225843132159311624312204225345021262530613006700656261060445372837,523612285135111963460722584313215931162431220422534502126253061360510065,523612285938112753452736453607226346021946291321,5236122851351119634613215547283562551026,5236122851351119534503305843132163530722,523612285135111953450722634603306244302360511321,523612285345132163461127513502193528212862532736,52361228513511195843072235281928,52361228513511196346132158430722,52361228513511196346072235281928,523612285135132158430722534511276346021935282128,523612285135132163460722534506136253006500672835533509173553021258521018,523612285938072258431321,523612285135111963461321593828355337102658520722625303100067021246290103,523612285135111963461321593828355852102653370722625303100067021257591927,52361228513513213528212859380620382004205345033058430722,5236122851351321584311193528212859380620382004205345033063530212,523612285135111958430722352819286346021953451523564806156244006500670330,523612286346072251351119584313213528212859380620382004205345006556480330,5236122851351119634607225938283553451026493313215843063462530310,523612285135111963460722352819285938021958431321534506203820042062530917,523612285135132158431119534502126346072262530620006700655042212936291229352829465346202959502228,523612285135111953450330352819286346132158430219624430446044061349410722,523612285135111953450330604204116346132162443044424407225852021200670620,523612285135132153451127352821285843021949410722634609176244273544581523,523612285135111935281928584307225938021953450339634601035648394660461321624406203831162431401934445805064941341900671531,523607225135132158431228634628355337063462352237006737435043342046311624313700656032143037201120,52360722513513216346122853450613625300650067283553350917605110263553031059521037515926344629112754463758,52360722513513216346122853450613625300650067283553350917584310263544021245370310372922284933263343281028573311276053040259452736,52360722513513216346122853450613625300655042112700672736453602196261101858430310595028354235192560330103,5236072251351321634612285345061362530065504211270067273645360219626116245843101835282228,5236072251351321634612285345061362530065504211270067273645360219595010185843031062610103534428354235192546292212614513314548143060321624,523607225135132163461228534506136253006500672835533509176051102635530310595213206260041349332634,523607225135132163461228534506135042112736270065,52360722513513216346122853450613625300650067283553350917355302125843101845370310,52360722513513216346122853450613625300650067283553350917605310263544031049330212626026345852,52360722513513216346122853450613584300654941112735282228624427364536021900671018626103104451284360441523,5236072251351321634612285345061362530065006728355843091753351026355303104941112736271327503427205950041341332633433320343318,523607225135132163461228534506136253006500671119584302126051101862600310504213204941010359500413,523607225135132163461228534506136253006558521127362713270067021950422836453627364636,5236072251351321584312286346283553450917623511270067102635420310453727364636021959451936453601033729223743371037364504606260061354463723,5236072251351321584312286346283553450917623511270067102635530310362704606260,5236072251351321634612285345061335282128624400650067021759521127445322375843032136271727463604185758,52360722513513216346122853450613625300655042021200672237605111275950101836271827465237225843031052462835,523607225135132163461228534506136253006500672835533509173553021260511127,52360722513513216346122853450613625300650067283553350917584310263542,5236072251351321634612285345061362530065006728355335091760531026354403104933263458521127,52360722513513216346122853450613625300650067283558430917533510263542031042510212,523607225135132163461228534506136253006500672835584309175335102635440310605111273627132749330212,5236072251351321634612285345061362530065504211270067273645360219626116245950101849410310534401035852,523607225135132158431228634628355345091762351026354402124537112736282735445121290067062043530065,523607225135132163461228534506136253006500672835533509175843102635440212453703106051162437292228515328435043,523607225135132163461228534506136253006500672835533509175852101835530212504203105950112757590103564822284941,523607225135132163461228534506136253006558521127362713270067021949410925605104136260060452621624595228364536,523607225135132163461228534506136253006558521127362713270067021956480413504228364536193659503653605310185022,52360722513513216346122853450613625300650067283553350917504202125950112749331018584327364536031036281227282127216004,52360722513513216346122853450613625300655852112736270217006717276051101850342737352804285335281035443752595203124537,5236072251351321634612285345061358430065625328355335091700671026354403104941112736271327453702125938263441342734372912272922,52360722513513216346122853450613625300655042112700672736453602195843101846290310593828352919,523607225135132163461228534506136253006500672835533509173544021250421127595010264933,523607225135132163461228534506136253006500672835533509173544021258521127504210264933,523607225135132163461228534506136253006500672835533509175042101859500212585211273544,523607225135132163461228534506136253006500672835533509175042101858520310595002126053,523607225135132163461228534506136253006500672835533509175042101835440212595003106053,523607225135132163461228534506136253006500672835533509175852101835440310504211275950,523607225135132163461228534506136253006500672835533509175852101850420310595002123544,523607225135132163461228534506136253006550421127006727364536101860510219626013205843,523607225135132163461228534506136253006550421127006727364536101860510219594503105843,523607225135132163461228534506136253006550421127006727364536101860510219515003105938,523607225135132163461228534506136253006550421127006727364536101858430219593803104629,523607225135132163461228534506136253006550421127006727364536101858430219462903105938,523607225135132163461228534506136253006550421127006727364536101859380219462919293829,523607225135132163461228534506136253006550421127006727364536101859380219584303175759,523607225135132163461228534506136253006550421127006727364536101859380219604403176259,523607225135132163461228534506136253006558521127362713270067021950421018595003106051,5236072251351321634612285345061362530065585211273627132700670219504210183528222859501430,523607225135132163461228534506136253006558521127362713270067021950421018605128364536,523607225135132163461228534506136253006558521127362713270067021949410925504228364536,523607225135132163461228534506136253006558521127362713270067021949410925564804136051,5236072251351321634612285345061362530065585211273627132700670219564804134941092550422836,523607225135132163461228534506136253006558521127362713270067021956480413605121293528,523607225135132163461228534506133528212862440065006716245843111959520605605113205761,523607225135132163461228534506133528212862440065006716245843111950420339564839466046,523607225135132163461228534506133528212862440065006716245843111956480321504202124629,523607225135132163461228534506133528212862440065006716245042132060510321595002125852,523607225135132163461228534506133528212862440065006716245042132056482237443728374652,523607225135132163461228534506133528212862440065006716245042132059500339564839466046,523607225135132163461228534506133528212862440065006716245648060550422237595003306051,523607225135132163461228534506133528212862440065006716245648060558431119504213206051,5236072251351321634612285345061335282128624400650067162456480605605113205843021749411127,523607225135132163461228534506135843006562532835533509173553102600670310494111273627,523607225135132163461228534506135843006562532835006709176051102649332634433702125335,523607225135132163461228534506135843006562532835006709175335102635440310453702126051,5236072251351321634612285345061358430065625328350067091749331127533502193627132760530411,523607225135132163461228534506135843006562532835453710263729222843260317264302190067,523607225135132163461228534506135843006562532835453710264326223700673720262011205335,523607225135132163461228534506135843006562532835453710260067091749330310332622375335,52360722513513216346122853450613625300650067283553350917504202124933101858430310595011273628,52360722513513216346122853450613625300650067283553350917584310263553031049411127362713276004,52360722513513216346122853450613625300655042112700672736453602196261101858430310534419344453,52360722513513216346122853450613625300655042112700672736453602196261101853440310494101035950,52360722513513216346122853450613625300655042112700672736453602196261101853440310595001034941,52360722513513216346122853450613625300655852112736270217006717275042101859500310575901035648,5236072251351321634612285345061362530065504211270067273645361018584302196044031762602835423501034451,5236072251351321634612285345061358430065625328355335091700671026354403104941112736271327503427135950,5236072251351321634612285345061358430065625328355335091760511026354403100067112736271327626002124337,5236072251351321634612285345061358430065625328355335091760511026354403100067112736271327433702126260,523607225135132163461228534506136253006558521127362702173528042827192819006706045042172760511018423419335158,523607225135132163461228534506136253006558521127362702173528042800671727605110185034271245372820595020346259,523607225135132163461228534506136253006558521127362702173528042800671727605110185034271245372820494103106260,523607225135132155471228634606345952341362550065006711196051021250421018584303175238283546523542,52360722513513215547122863460634595234136255006500671119605102125042101862600317525901035950171058431927,52360722513513215547122863460634595234136255006500671119605102125042101862600317534501035243192736270327,5236072251351321554712286346063459523413625500650067111960510212504210186260031752381624584304033528192851500310,523607225135132155471228634606345952341362550065006711196051021250421018626003175238162458522232382901035758040555483222,52360722513513215345122858431127634602196253273646362835,52360722513513216346122853450613625300650067283553350917355302125648101850420310585211275950273646360103,5236072251351321634612285931283558430917493311275345273660360436,52360722513513216346122853450613625300650067283553350917354202125843102645372634372934432922122250431127,52360722513513216346122853450613625300650067283553350917605310263542031042510212504201035950112762591046534627365036222849331322,5236072251351321634612285843283553450917623511270067102635420310453727364636021959451936453601033729223743371037493306133326172636450065,523607225135132153451228634611274941021936270925,52360722513513215345122858431127352821286346021949412736,52360722513513216346122859312835533710265843263443530212534706136235031060530065,52360722513513216346122859312835584309174933112753452736453604113122152246520219523511046253193633250102533221293518061318030403,5236072251351321634612285345061362530065006728355335091735420212626110264537031037292228584328435043112736282735,523607225135132163461228534506136253006500672835533509176053102635420310584311274941021242512736453601035945121846291835514435455445132057600413,523607225135132163461228534506136253006500672835533509176053102635420310425102125042010359501127493326346259273650362228536217255137035962591430374415314435313946291229,5236072251351321584312283528212859310613534500656244162431381127362702196346132700672836,52360722513513215843122863462835533706346235223700673743504334203526031226441219593120133113041362610065,523607225135132158431228352821285931061353450065624416243138112736270219635313270067283645361936,523607225135132163461228534506136253006500672835533509176053102635420310425102125042010359501127493326346259273650362228536113225137212936501227,5236072251351321584312286346283553370634623522370067374350433420352611192644021260511624626110185153031046291229362920136160041144510104,523607225135132153450219634612285843062035272013,5236072251351321534502196346223758521228624414300067062049410925525800655843101835282128,52360722513513215345021963462237362806345852212835281913,5236072251351321634612285843283553450917623511270067102635420310453727364636021936191019605306133729221243370065626019375337041159450604,523607225135132163461228534506136253006500672835533509176053102635420310626002125843263443331127362704115952172552611227,523607225135132163461228534506136253006500672835533509176053102635420310626002125843263443331019595204025759021033271227,5236072251351321634612285345061362530065006728355335091735530212564811273627122750342737494104606260031260360103,5236072251351321634612285345061362530065006728355335091735421127584310263627031042511327605304114537021249410103,52360722513513215843122835282128593106135345006562441624313811273627021963531327605228364536193600673653,5236072251351321534512285843112735282128624402196346273544510620,5236072251351321634612285345061362530065006728355335091735530212564810185852031050421127575818265950273646360103,5236072251351321634612285931283553371026493311193326192658430418,5236072251351321634612285931283558430917493311275345273645360411605306135335021962440065,5236072251351321634612285931283558430917493311275345273645360411554722286255063431523443,5236072251351321634612285345061362530065006728355335091760531026354203105843112749410212362712274251223743372737,5236072251351321634612285931283558430917493311275345273645360411312215224652021952351104362821286028032128040104,52360722513513216346122853450613625300650067283553350917354202126261102645370310372922285843284350431127425101036044152359240605,52360722513513216346122853450613625300650067283553350917354202126261102645370310372922285843284350431127594527364536010342511218,52360722513513216346122853450613625300650067283553350917605310263542031042510212504201035950112749332634625927365036222853621725453728385852212936500319,523607225135132158431228634628355337063462352237006737435043342035261119264402126051162462611018462912293629201359450310,52360722513513215345021963461228585215236253061500670065,5236072251351321534502196346122858430620575828356235006545372129,523607225135132153450219634622375852122862441430564809250067061352580065,52360722513513215345021963462237585212286244143000670620604209254941153146612533,523607225135132163461228534506136253006500672835533509176053102635420310626002125843263443331127595204025759060352611725,52360722513513216346122853450613625300650067283553350917605310263542031062600212584326344333112736270411494117255952344150412237,5236072251351321634612285345061362530065006728355335091760531026354203106260021258432634433310195952040257590210526117254629195554461229,523607225135132163461228534506136253006500672835533509173553021256481127362712275034273749410460536003125852060359501725,52360722513513216346122853450613625300650067283553350917355302125648112736271227503427374941046062600312595006035852374350430343,523607225135132163461228534506136253006500672835533509173542112758431026453727366036031037290436,523607225135132163461228534506136253006500672835533509173553021256481018585203105042112759502736,523607225135132163461228534506136253006500672835533509173544021260531127,523607225135132163461228534506135843006562442835,52360722513513215843122863462835534509176235102635421127,52360722634612285135111958431321593828355337102660510212,5236072251351321534512286346061362530065584328355335091749411127,523607225135132163461228534506135843006559521127,5236072251351321634612285345061362530065504211270067273645360219626110185843031035282228,52360722513513216346122853450613494100655843112736272237,52360722513513215843122859310613,523607225135132163461228534506136253006500672835533509176051102635440310,523607225135132163461228534506136253006535282128,5236072251351321634612285345061362530065504211270067273645360219626110185843031053620103,523607225135132163461228534506133528212862440065006716245648060559521320,523607225135132153450219634622373628063459523752,5236072251351321634612285345061335282128624400650067162460510321,5236072251351321534502196346122862530620,52360722513513216346122853450613625300650067283558430917533510263544031049411127362713275034271345370219,52360722513513216346122853450613625300650067283558521026,5236072251351321534502196346223762441228,52360722513513216346122853450613625300655042112735282228,52360722513513216346122853450613352821286244006500671624564806055843111960511320,5236072251351321634612285345112735282128,52360722513513216346122853450613625300650067283553350917355302125843101846290310,5236072251351321634612285345061362530065585211273627132760511018,5236072251351321634612285345061362530065006728355843091753351026354203106053112762600411,52360722513513216346122853450613625300650067283553350917605310263544031062600212,52360722513513215843122835282128593106135345006563461624,52360722513513216346122853450613625300655042112700672736453602196261101859500310,52360722513513216346122853450613625300655852112736271327006702194941092535282128,5236072251351321634612285345061362530065504211270067273645361018584302195938031756482237,523607225135132163461228534506136253006500671119584302126051101850420310,52360722513513216346122853450613625300650067283558430917533510263544031060511127362713274337021237271227,5236072251351321634612285345061362530065006728355335091735530212564811273627122750421026,5236072251351321634612285345061362530065585211273627132749412835,52360722513513216346122853450613625300650067283558430917533510263553031060510212,5236072251351321634612285345061362530065006728355335091735421127584310263627031045370212,52360722513513216346122853450613625300650067283553350917354202125843102660530310,52360722513513216346122853450613625300650067283546290212,523607225135132163461228534506133528212862440065006716245843111962610321,5236072251351321634612285345061362530065006728355335091756480212,52360722513513216346122853450613625300650067283560331018,523607225135132158431228634628355345091762351127006710263553031046290219,523607225135132158431228634628355337063459311026,523607225135132163461228534506135843006560511127,523607225135132153451228584311276346021962442835,523607225135132163461228534506136253006500672835533509173553021258521018,52360722513513215843122859310613352821285345162431380065634611195648033062443044,52360722513513216346122853450613585200656253112736270217006717275042101859500310,5236072251351321634612285547063459523413625500650067111960510212584328356259102649332634433703173722122246290103,523613215843072253371228593106133729221231130413543809176039006563461127624415230067,52361321533712285843072237282128634606206244006500671119435303394629393259310212,523613215843072253371228372821286346062062440065006711195648,523613215843072253371228593106133729221231130413634600656244,523613215843072253371228372922126346112736270627624402195938,523613215843072259310613533700653729222831130413605228435243,523613215843072259310613534500656346122862441624313811273627,523613215843072259381228534506346353006553471127494127364134,523613215843072259381228634606346044112736270065494134434443,523613215843072259381228432602175345111926430634635300655347,5236132158430722593106136346122853450065624411273140162400671018462903104047,5236132158430722593106136346122853450065624411273140162400671018493303104629,52361321584307225337122862441127372821286346273544530634,52361321584307225337122859310613372922123113041354380917634611274353006551430219554710186255172500670317,5236132158430722533712286244112736270627372922126039270663460219,5236132158430722533712285931061337292212311304135438091763461127624427364353133460523450,52361321584307225337122859310613372922123113041354380917634611274353006551430219494114225547121862552229362903125042120500670532,52361321533712285843072237292212634611274326091726200620292000655143041862441820006702196261162459452736463619135438101860321222,523613215337122858430722372922126346112743260917262006202920006551430418593818505759273559515018625312226059223759410604,5236132153371228584307223729221263461127432609172620062029200219594527364636212936191019,523613215337122858430722372922126346112743260917262006202920006551430418593818505759273559515018564812226059223759410604,52361321533712285843072237292212634611274326091726200620292000655143041862441820006702196261162459452736433612224552223744372837,523613215337122858430722372922126346112743260917262006202920006551430418624418200067021962611624594527364636191354381018364620114451031060441222,523613215843072253371228593106133729221231130413543809176346112743530065514302194941142255471218504217256248222936292533,5236132158430722533712285931061337292212311304135438091763461127435300655143021949411422554712186255222936290312554812050067052350421624,523613215843072253371228593106133729221231130413543809176346112743530065514302194941142255471218625522293629031250421205605217254133273553593542,5236132163461228,523613215843072253371228593106133729221231130413543809176039006562441127,523613215843072253371228624411273728212844260219,5236132158430722533712285931061337292212311304135438091760521127,523613215843072253371228593106133729221256400065,5236132158430722593106135337006556401228,523613215843072259310613533700653729222831522843,5236132158430722593812284326021749410613,5236132158430722533712283728212862441127,5236132153371228584306343728212862440722494134435043006563530212,5236132153371228372821286244072263460620605320135135021935280428,5236132153371228584307226244112737282128593103214426021963460613006700654941273526191019,51351127584302195547152362550615634612200067072450420065,51351321584312285236072235282128593106135345006562440605634611190067033956483946604602123140120649410925,513513215843072263460634605100654941344351431018534503106253223743511228524437315034283551351046554604225758314661620212564046293537221340321430,513511276346072252362736463613215843021953370634361912196004050459522129,51351321584311276346021955471228352821285236273562550722006706135931006546290321543822392939213960523921,51351321584311276346021955471228352821285236273562550722006706135931006546290321534522122919101931130413605101025042121845371334,51351321584312285236072263462835533706346235223700673743504334203544021257580065605316246260112746292736433614305952122936292027523427345834041334360917,513511275843021955471523625506156346072453452430006700654353122052362736,5135132158431228523607226346283553370634623522370067374350433420354402125758006560531624553912224629222859521127,51351321584306345337071363460065523612286244112700672835443527364636021949413443504309173619131959450411413319253549102657582535453621294935113536293537,51351127584302195547152362550615634607245345243000670065575813215244122835282128453728374437046062603036463619365945033960440104,5135112758430219554715236255061563460724534524300067006543531220524410184537302456481422494124145945132150342129635603213426193646362736,513513215843112763460219554712283528212852362736463607226255062736422718432800652818046061600918593806044252222855280428606119365758282653453619494103216153214941332634,51351321584311276346021955471228352821285236273646360722625506273642271843282228552819342846034859520413,5135132158431127634602195547122835282128523627364636072262550627364227184328222855280348593804225345010460320428322800655760225028325043,513513215843112763460219554712283528212852362736463607226255062736422718432822285528034859381934281000654941185461540418,513511275843021955471523625506156346122000670724523627364636193659241524,51351321584306345337071363460065523612286244112700672835443527364636021949413443504309173619131960040604355321295931042031450321,513511275843021963461321554712283528212852362736463607226255062736422718432822286028042855280065593819345760342860280321282006050067162420520103,513513215843122852360722634628355337063462352237006737435043342035440212575800656053162455391222393122285337152358420925,5135112758430219554715236255061563460724534524300067006557581321504212285950010243331018,51351127584302195547152362550615634607245345243000670065575813215244122835282128595206054537283744373036,51351127584302195547152362550615634607245345243000670065435312205244101845373024443603393628394655461929,5135112758430219554715236255061563460724534524300067006543531220524410184537302456481422575824145945041249410310,5135132158431127634602195547122835282128523627364636072262550627364227184328006528180460616009185938060442522228606119345537283847381430,513511275843021955471523625506156346072453452430006700654353122052441018453730245648142249412414575813295343143163560310,51351127584302195547152362550615634607245345243000670065435312205244101845373024564814224941241459451321575804125343142946292029,5135112758430219554715236255061563460724534524300067006543531220524410184537302456481422494124145945132150342129455214314840314655461632,5135132158431127634602195547122835282128523627364636072262550627364227184328006528180460616009185938060442522228552804286061193657582826494103305337303954463646,513513215843112763460219554712283528212852362736463607226255062736422718432800652818046061600918593806044252222855280428606119365758282653453619615303215857265064582139,513513215843072253371127,5135132158431228523611195345021263460722595206206244283544352129006700656051162457610605,513513215843112763460219554712283528212852362736463607226255062736422718006728364333006562610605422718273327041827440330,5135132158431127634602195547122835282128523627364636072262550627364227184328222855280348281910196004010459451632576004606160184554453240,6346122851351119523613215938283558430722534510266253061300670212,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238605121295547383057602936603612063604130435270422,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238534410183743031060511322576038114437120651530708,6346122852360722513511195843132159311624312204225345021262530613006700656261060445372837433722385344101837430310605113225760381144371206,6346072251351127523627364636132158430219554706273642271359380065625512200067162456482129384503306356010357590605,6346122852360722593803305135132158432835534522286235283845381119354430446044062038302130443000650067041230511211,634612285236072259380330513513215843283553452228623528384538111900670613564804114629021235443044,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238534410186051031037431322576038115153152346291229362922135339071556400917,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238605121295547383057602936463630233646133446402321375212064941345260520452,63461228523607225135111958431321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811,6346072251351127524402195547122835282228625513290067061358430321593114223152041246610065,6346072251351127524402195547122835282228625513290067061358430321494100655952142243282128524310264640152357590103543829384738281440460412,6346072251351127524402195547122835282228625513290067061358430321494100655952142243282128575904124640282152451936,63460722513511275244021955471228352822286255132900670339584328435043041257580613604201026261006542333948593148556355133146311624,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238534410183743031060511322,6346122852360722513511195843132159311624312204225345021262530613006700656261060445372837433722385344101837430310,6346122852360722513511195843132159311624312204225345021262530613006700656261060445372837433722386051212955473830576029366036120636041304,634612285236072259380330513513215843283553452228623528384538063400670065362834435043021728213021351710176033042262610604,634607225135112752362736463613215843021955470634625504250067344350432543594522395759394559434560,63461228523607225135111958431321593116243122042253450212625306130067006562610604453728374337223853441018,63460722523612285135111958431321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811443712065153070850340102,63460722513511275244021958431321554706136255122835282128443627364636041853450065006719366036183645360321593801035759091738290605,63461228523607225938033051351321584328355345222862352838453811193544304460440620554702120067006557591222,63461228523607225938033051351321584328355345222862352838453811190067061356480411626111384353382053470065,6346122852360722593803305135132158432835534522286235283845381119006706135648041146290212604630236260010435440065,63461228523607225135111958431321593116243122042253450212625306130067006562610604453728374337223860512129554738305760293646363023494112225346034836530460,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238605121295547383057602936463630233646133446402321374321225346122749413443,63460722513511275244021955471228352822286255132900670613584303215931142231520412603328183326121143331812,63460722513511275244021955471228352822286255132900670613584303214941006559521422575804125034284352432734,63460722513511275236273646361321584302195547062736422713593800656255122000671624564821293845033063560103494104124328130428220422,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238,6346122852360722513511195843132159311624312204225345021262530613006700656261060445372837,63461228523607225135111958431321593116243122042253450212625306130067006562610604453728374337223860512129554738305760293660361206,634612285236072251351119584313215931162431220422534502126253061300670065626106044537283743372238605121295547383057602936,63461228523607225135111958431321593116243122042253450212625306130067006562610604,634612285135111960512836,6346122851351119523613216051072258520212,6346072251351127523627364636132149410613,6346122851351119534507225236132162442835,63461228523607225135111958431321593116243122042253450212625306130067006562610604453728374337223853441018374303106051132257603811443712065153070850340102,6346072251351127524402195843132155470613625512283528212844362736463604185345006500671936453606044333182633432618605303215945010357592139,634612285236072259380330513513215843283553452228623528384538111935443044604406205547021200670065576104254337203461570604494134136261122237521523";
         InitBook.Tok = "";
         InitBook.I = 1;
         Repeat (Variable.Length(InitBook.Str))
@@ -15837,9 +15894,9 @@ Define PickMove.Iterate(string Ply)(string NextPhase) (warp=true)
                 List.ReplaceItem(PickedPseudoLegalMovesScore, PickMove.Iterate.PickedSlot, MovesScore[PickMove.Iterate.Slot]);
                 List.ReplaceItem(PseudoCount, Ply, PickMove.Iterate.PickedIdx);
                 PickMove.Iterate.IsLateSkip = 0;
-                If ((((PickMove.Iterate.IsQS == 0) And (Not ((PreLMPLimit[Ply] == C.Null)))) And ((PickMove.Iterate.From > 0) And (Not ((SearchEval[Ply] == C.Null))))) And ((SearchEval[Ply] > (0 - C.MateEval)) And (Not ((LegalCount[Ply] < PreLMPLimit[Ply])))))
+                If (((((PickMove.Iterate.IsQS == 0) And (Not ((PreLMPLimit[Ply] == C.Null)))) And ((PickMove.Iterate.From > 0) And (Not ((SearchEval[Ply] == C.Null))))) And ((SearchEval[Ply] > (0 - C.MateEval)) And (Not ((LegalCount[Ply] < PreLMPLimit[Ply]))))) And (PickMove.Iterate.Phase == C.PickPhase7PickRemaining))
                 {
-                    If (((PickMove.Iterate.Victim == 0) And (Not ((abs(PickMove.Iterate.Piece) == GoK_OwnPawn)))) And (Not ((abs(PickMove.Iterate.Piece) == GoK_OwnKing))))
+                    If (((PickMove.Iterate.Victim == 0) And (Not ((abs(PickMove.Iterate.Piece) == GoK_OwnKing)))) And ((Not ((abs(PickMove.Iterate.Piece) == GoK_OwnPawn))) Or ((IdxToFile[PickMove.Iterate.From] == IdxToFile[PickMove.Iterate.To]) And (PickMove.Iterate.Move == floor(PickMove.Iterate.Move)))))
                     {
                         Call Search_LateMoveSkip(Ply)(PickMove.Iterate.From)(PickMove.Iterate.To)(PickMove.Iterate.Piece);
                         PickMove.Iterate.IsLateSkip = Ret.Search_LateMoveSkip.Skip;
@@ -17890,7 +17947,7 @@ Define Search_ComputeReduction(string Horizon)(string Ply)(bool Cutnode) (warp=t
 {
     If (ReductionBase[Ply] == C.Null)
     {
-        Call Search_Reduction(Horizon)(Ply);
+        Call Search_Reduction(Horizon)(Ply)(Cutnode);
         If (Ret.Search_Reduction.IsApplicable == 1)
         {
             List.ReplaceItem(ReductionBase, Ply, Ret.Search_Reduction.Reduction);
@@ -17904,13 +17961,13 @@ Define Search_ComputeReduction(string Horizon)(string Ply)(bool Cutnode) (warp=t
     If (Not ((ReductionBase[Ply] == C.Null)))
     {
         Ret.Search_ComputeReduction.Reduction = ((floor((ReductionBase[Ply] / 128)) + (2 * Cutnode)) - (SingularQuietLMR[Ply] * (SingularState[Ply] == 1)));
-        If (Ret.Search_ComputeReduction.Reduction > ((Horizon + PlyExtension[Ply]) - 2))
-        {
-            Ret.Search_ComputeReduction.Reduction = ((Horizon + PlyExtension[Ply]) - 2);
-        }
         If (Ret.Search_ComputeReduction.Reduction < 0)
         {
             Ret.Search_ComputeReduction.Reduction = 0;
+        }
+        If (Ret.Search_ComputeReduction.Reduction > ((Horizon + PlyExtension[Ply]) - 2))
+        {
+            Ret.Search_ComputeReduction.Reduction = ((Horizon + PlyExtension[Ply]) - 2);
         }
     }
 }
@@ -18061,53 +18118,23 @@ Define Search_Draws(string Ply)(bool Quiescence) (warp=true)
             }
         }
         Call //("Special K-KP endgame draw detection, according to pawn and king position. Finds draws otherwise not visible within search horizon");
-        If ((Ply > 1) And (Quiescence[(Ply - 1)] == 0))
+        If (1 == 0)
         {
-            If (((G.Board.OppQueenCount + G.Board.OppRBKCount) == 0) And ((G.Board.OwnQueenCount + G.Board.OwnRBKCount) == 0))
+            If ((Ply > 1) And (Quiescence[(Ply - 1)] == 0))
             {
-                If ((G.Board.OwnPawnCount + G.Board.OppPawnCount) == 1)
+                If (((G.Board.OppQueenCount + G.Board.OppRBKCount) == 0) And ((G.Board.OwnQueenCount + G.Board.OwnRBKCount) == 0))
                 {
-                    Search_Draws.SqIdx = 1;
-                    Repeat (64)
+                    If ((G.Board.OwnPawnCount + G.Board.OppPawnCount) == 1)
                     {
-                        Search_Draws.Piece = Board[(Search_Draws.SqIdx + 0)];
-                        If ((Search_Draws.Piece == GoK_OppPawn) And (PlyIsOwn[Ply] == 0))
+                        Search_Draws.SqIdx = 1;
+                        Repeat (64)
                         {
-                            If ((IdxToFile[Search_Draws.SqIdx] == 1) Or (IdxToFile[Search_Draws.SqIdx] == 8))
-                            {
-                                If ((IdxToFile[Search_Draws.SqIdx] == IdxToFile[G.Board.OwnKingIdx]) And (IdxToRank[G.Board.OwnKingIdx] < IdxToRank[Search_Draws.SqIdx]))
-                                {
-                                    List.ReplaceItem(SearchEval, Ply, ((2 * ((G.Stats.NodeCount + G.Stats.NodesQS) % 2)) - 1));
-                                    Stop(this script);
-                                }
-                            }
-                            Else
-                            {
-                                If (((Search_Draws.SqIdx - 8) == G.Board.OwnKingIdx) Or ((Search_Draws.SqIdx - 16) == G.Board.OwnKingIdx))
-                                {
-                                    If (Not ((((Search_Draws.SqIdx - 1) == G.Board.OppKingIdx) Or ((Search_Draws.SqIdx + 1) == G.Board.OppKingIdx))))
-                                    {
-                                        List.ReplaceItem(SearchEval, Ply, ((2 * ((G.Stats.NodeCount + G.Stats.NodesQS) % 2)) - 1));
-                                        Stop(this script);
-                                    }
-                                }
-                                If ((Search_Draws.SqIdx - 24) == G.Board.OwnKingIdx)
-                                {
-                                    If ((IdxToRank[Search_Draws.SqIdx] > 4) And ((Search_Draws.SqIdx - 8) == G.Board.OppKingIdx))
-                                    {
-                                        List.ReplaceItem(SearchEval, Ply, ((2 * ((G.Stats.NodeCount + G.Stats.NodesQS) % 2)) - 1));
-                                        Stop(this script);
-                                    }
-                                }
-                            }
-                        }
-                        Else
-                        {
-                            If ((Search_Draws.Piece == GoK_OwnPawn) And (PlyIsOwn[Ply] == 1))
+                            Search_Draws.Piece = Board[(Search_Draws.SqIdx + 0)];
+                            If ((Search_Draws.Piece == GoK_OppPawn) And (PlyIsOwn[Ply] == 0))
                             {
                                 If ((IdxToFile[Search_Draws.SqIdx] == 1) Or (IdxToFile[Search_Draws.SqIdx] == 8))
                                 {
-                                    If ((IdxToFile[Search_Draws.SqIdx] == IdxToFile[G.Board.OppKingIdx]) And (IdxToRank[G.Board.OppKingIdx] > IdxToRank[Search_Draws.SqIdx]))
+                                    If ((IdxToFile[Search_Draws.SqIdx] == IdxToFile[G.Board.OwnKingIdx]) And (IdxToRank[G.Board.OwnKingIdx] < IdxToRank[Search_Draws.SqIdx]))
                                     {
                                         List.ReplaceItem(SearchEval, Ply, ((2 * ((G.Stats.NodeCount + G.Stats.NodesQS) % 2)) - 1));
                                         Stop(this script);
@@ -18115,17 +18142,17 @@ Define Search_Draws(string Ply)(bool Quiescence) (warp=true)
                                 }
                                 Else
                                 {
-                                    If (((Search_Draws.SqIdx + 8) == G.Board.OppKingIdx) Or ((Search_Draws.SqIdx + 16) == G.Board.OppKingIdx))
+                                    If (((Search_Draws.SqIdx - 8) == G.Board.OwnKingIdx) Or ((Search_Draws.SqIdx - 16) == G.Board.OwnKingIdx))
                                     {
-                                        If (Not ((((Search_Draws.SqIdx - 1) == G.Board.OwnKingIdx) Or ((Search_Draws.SqIdx + 1) == G.Board.OwnKingIdx))))
+                                        If (Not ((((Search_Draws.SqIdx - 1) == G.Board.OppKingIdx) Or ((Search_Draws.SqIdx + 1) == G.Board.OppKingIdx))))
                                         {
                                             List.ReplaceItem(SearchEval, Ply, ((2 * ((G.Stats.NodeCount + G.Stats.NodesQS) % 2)) - 1));
                                             Stop(this script);
                                         }
                                     }
-                                    If ((Search_Draws.SqIdx + 24) == G.Board.OppKingIdx)
+                                    If ((Search_Draws.SqIdx - 24) == G.Board.OwnKingIdx)
                                     {
-                                        If ((IdxToRank[Search_Draws.SqIdx] < 5) And ((Search_Draws.SqIdx + 8) == G.Board.OwnKingIdx))
+                                        If ((IdxToRank[Search_Draws.SqIdx] > 4) And ((Search_Draws.SqIdx - 8) == G.Board.OppKingIdx))
                                         {
                                             List.ReplaceItem(SearchEval, Ply, ((2 * ((G.Stats.NodeCount + G.Stats.NodesQS) % 2)) - 1));
                                             Stop(this script);
@@ -18133,8 +18160,41 @@ Define Search_Draws(string Ply)(bool Quiescence) (warp=true)
                                     }
                                 }
                             }
+                            Else
+                            {
+                                If ((Search_Draws.Piece == GoK_OwnPawn) And (PlyIsOwn[Ply] == 1))
+                                {
+                                    If ((IdxToFile[Search_Draws.SqIdx] == 1) Or (IdxToFile[Search_Draws.SqIdx] == 8))
+                                    {
+                                        If ((IdxToFile[Search_Draws.SqIdx] == IdxToFile[G.Board.OppKingIdx]) And (IdxToRank[G.Board.OppKingIdx] > IdxToRank[Search_Draws.SqIdx]))
+                                        {
+                                            List.ReplaceItem(SearchEval, Ply, ((2 * ((G.Stats.NodeCount + G.Stats.NodesQS) % 2)) - 1));
+                                            Stop(this script);
+                                        }
+                                    }
+                                    Else
+                                    {
+                                        If (((Search_Draws.SqIdx + 8) == G.Board.OppKingIdx) Or ((Search_Draws.SqIdx + 16) == G.Board.OppKingIdx))
+                                        {
+                                            If (Not ((((Search_Draws.SqIdx - 1) == G.Board.OwnKingIdx) Or ((Search_Draws.SqIdx + 1) == G.Board.OwnKingIdx))))
+                                            {
+                                                List.ReplaceItem(SearchEval, Ply, ((2 * ((G.Stats.NodeCount + G.Stats.NodesQS) % 2)) - 1));
+                                                Stop(this script);
+                                            }
+                                        }
+                                        If ((Search_Draws.SqIdx + 24) == G.Board.OppKingIdx)
+                                        {
+                                            If ((IdxToRank[Search_Draws.SqIdx] < 5) And ((Search_Draws.SqIdx + 8) == G.Board.OwnKingIdx))
+                                            {
+                                                List.ReplaceItem(SearchEval, Ply, ((2 * ((G.Stats.NodeCount + G.Stats.NodesQS) % 2)) - 1));
+                                                Stop(this script);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Search_Draws.SqIdx += 1;
                         }
-                        Search_Draws.SqIdx += 1;
                     }
                 }
             }
@@ -18145,21 +18205,9 @@ Define Search_Draws(string Ply)(bool Quiescence) (warp=true)
 Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
 {
     Search_Futility.Reduction = 0;
-    Search_Futility.DangerousPush = 0;
     Ret.Search_Futility.IsFutile = 0;
-    If (abs(SourcePieces[Ply]) == GoK_OwnPawn)
-    {
-        Search_Futility.PushRank = IdxToRank[floor((AppliedMove[Ply] % 100))];
-        If (((SourcePieces[Ply] > 0) And (Search_Futility.PushRank > 5)) Or ((SourcePieces[Ply] < 0) And (Search_Futility.PushRank < 4)))
-        {
-            Search_Futility.DangerousPush = 1;
-        }
-    }
-    If ((Search_Futility.DangerousPush == 1) And (Not (Quiescence)))
-    {
-        Stop(this script);
-    }
-    If (((CheckedState[Ply] == 0) And (PutsInCheck[Ply] == 0)) And (PromotionPieces[Ply] == 0))
+    Search_Futility.SEEGain = C.Null;
+    If ((Not (Quiescence)) Or (((CheckedState[Ply] == 0) And (PutsInCheck[Ply] == 0)) And (PromotionPieces[Ply] == 0)))
     {
         Call //("LMP");
         Search_Futility.CanPrune = 0;
@@ -18186,7 +18234,7 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
         }
         If (Search_Futility.CanPrune == 1)
         {
-            If (((Not (Quiescence)) And (1 == 1)) And (TargetPieces[Ply] == 0))
+            If ((((Not (Quiescence)) And (TargetPieces[Ply] == 0)) And (PromotionPieces[Ply] == 0)) And ((CheckedState[Ply] == 0) And (PickPhase[Ply] == C.PickPhase7PickRemaining)))
             {
                 Call GetImproving(Ply);
                 If ((Ply > 1) And (LegalCount[Ply] > floor(((3 + (Horizon * Horizon)) / (2 - (Not (((Not ((Ret.GetImproving.IsImproving == C.Null))) And (Ret.GetImproving.IsImproving == 0)))))))))
@@ -18201,11 +18249,10 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
             Ret.Search_Futility.IsFutile = 1;
         }
         Search_Futility.Eval = C.Null;
-        Search_Futility.SEEGain = C.Null;
         Search_Futility.FutilityMargin = C.Null;
         If Quiescence
         {
-            If ((Not ((TargetPieces[Ply] == 0))) And (Search_Futility.PieceCount > 0))
+            If (((Not ((TargetPieces[Ply] == 0))) And (Not ((floor((AppliedMove[Ply] % 100)) == floor((AppliedMove[(Ply - 1)] % 100)))))) And ((StaticEval[Ply] + C.QS.FutilityMargin) > -5000))
             {
                 Search_Futility.FutilityMargin = C.QS.FutilityMargin;
             }
@@ -18214,25 +18261,17 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
         {
             If (Search_Futility.CanPrune == 1)
             {
-                If ((C.Pruning.Futility.IsEnabled == 1) And ((Ply > 1) And (Horizon < 12)))
+                Call //("Reduced depth of the late-move search (lmrDepth = Horizon - 1 - Reduction) for every move; then the capture / checking-move rules or the quiet-move rules");
+                Call Search_LmrBase(Horizon)(Ply);
+                Search_Futility.Reduction = (floor(Ret.Search_LmrBase.Reduction) + Ret.Search_LmrBase.NotImproving);
+                If (Search_Futility.Reduction > (Horizon - 1))
                 {
-                    If (((TargetPieces[Ply] == 0) And (LegalCount[Ply] > 1)) And (IsPvNode[Ply] == 0))
+                    Search_Futility.Reduction = (Horizon - 1);
+                }
+                If ((C.Pruning.Futility.IsEnabled == 1) And (Ply > 1))
+                {
+                    If ((TargetPieces[Ply] == 0) And (PutsInCheck[Ply] == 0))
                     {
-                        Search_Futility.Reduction = 0;
-                        If (((Horizon + PlyExtension[Ply]) > 2) And (LegalCount[Ply] > 2))
-                        {
-                            Search_Futility.Reduction = floor((1.5 + ((ln(LegalCount[Ply]) * ln((Horizon + PlyExtension[Ply]))) / 2.25)));
-                            Call GetImproving(Ply);
-                            If (Not (((Not ((Ret.GetImproving.IsImproving == C.Null))) And (Ret.GetImproving.IsImproving == 0))))
-                            {
-                                Search_Futility.Reduction += -1;
-                            }
-                        }
-                        If (Search_Futility.Reduction > (Horizon - 1))
-                        {
-                            Search_Futility.Reduction = (Horizon - 1);
-                        }
-                        Search_Futility.FutilityMargin = (C.Futility.MarginBase + (((Horizon - 1) - Search_Futility.Reduction) * C.Futility.MarginPerPly));
                         If (Not ((floor((AppliedMove[Ply] / 100)) == 0)))
                         {
                             Search_Futility.KPHash = G.Board.KPHash;
@@ -18241,8 +18280,26 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
                                 Search_Futility.KPHash = PreviousBoardHash2[Ply];
                             }
                             Call HistScore(SourcePieces[Ply])(floor((AppliedMove[Ply] / 100)))(floor((AppliedMove[Ply] % 100)))(AppliedMove[Ply])(Ply)(Search_Futility.KPHash);
-                            Search_Futility.FutilityMargin += floor((Ret.HistScore.Score / 120));
                             If ((((Horizon - 1) - Search_Futility.Reduction) < 5) And (((Ret.HistScore.Cont1Score + Ret.HistScore.Cont2Score) + Ret.HistScore.Cont4Score) < (-3875 * (Horizon - 1))))
+                            {
+                                Ret.Search_Futility.IsFutile = 1;
+                            }
+                        }
+                        If ((CheckedState[Ply] == 0) And (((Horizon - 1) - Search_Futility.Reduction) < 11))
+                        {
+                            Search_Futility.FutilityMargin = (C.Futility.MarginBase + (((Horizon - 1) - Search_Futility.Reduction) * C.Futility.MarginPerPly));
+                            If (Not ((floor((AppliedMove[Ply] / 100)) == 0)))
+                            {
+                                Search_Futility.History = (((Ret.HistScore.Cont1Score + Ret.HistScore.Cont2Score) + Ret.HistScore.Cont4Score) + (2 * Ret.HistScore.MainScore));
+                                Search_Futility.FutilityMargin += (((Search_Futility.History > 0) - (Search_Futility.History < 0)) * floor((abs(Search_Futility.History) / 120)));
+                            }
+                        }
+                    }
+                    Else
+                    {
+                        If ((((Not ((TargetPieces[Ply] == 0))) And (PutsInCheck[Ply] == 0)) And ((IsPvNode[Ply] == 0) And (((Horizon - 1) - Search_Futility.Reduction) < 6))) And ((CheckedState[Ply] == 0) And (Not ((StaticEval[Ply] == C.Null)))))
+                        {
+                            If (((((StaticEval[Ply] + 140.5) + (89.5 * ((Horizon - 1) - Search_Futility.Reduction))) + PieceValueEg[PieceIdxLookup[abs(TargetPieces[Ply])]]) + (HistoryCaptureScores[((((PieceIdxLookup[abs(SourcePieces[Ply])] - 1) * 384) + (((PieceIdxLookup[abs(TargetPieces[Ply])] - 1) * 64) + floor((AppliedMove[Ply] % 100)))) + (2304 * (SourcePieces[Ply] < 0)))] / 12)) < Alphas[Ply])
                             {
                                 Ret.Search_Futility.IsFutile = 1;
                             }
@@ -18256,7 +18313,12 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
             If (Not ((StaticEval[Ply] == C.Null)))
             {
                 Search_Futility.StaticEval = StaticEval[Ply];
-                Search_Futility.Eval = (((Search_Futility.StaticEval + 0) - (TargetPieces[Ply] * PlySign[Ply])) + Search_Futility.FutilityMargin);
+                Search_Futility.VictimValue = 0;
+                If (Not ((TargetPieces[Ply] == 0)))
+                {
+                    Search_Futility.VictimValue = PieceValueEg[PieceIdxLookup[abs(TargetPieces[Ply])]];
+                }
+                Search_Futility.Eval = (((Search_Futility.StaticEval + 0) + Search_Futility.VictimValue) + Search_Futility.FutilityMargin);
                 If (Not ((Search_Futility.Eval > Alphas[Ply])))
                 {
                     Ret.Search_Futility.IsFutile = 1;
@@ -18295,14 +18357,14 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
             {
                 If ((Not (Quiescence)) And ((Ply > 1) And (Search_Futility.CanPrune == 1)))
                 {
-                    If ((CheckedState[Ply] == 0) And (PutsInCheck[Ply] == 0))
+                    If ((PromotionPieces[Ply] == 0) And (Not ((floor((AppliedMove[Ply] / 100)) == 0))))
                     {
                         If (Search_Futility.SEEGain == C.Null)
                         {
                             Call SEE(Ply)((G.Config.IsScratch3 == 0));
                             Search_Futility.SEEGain = Ret.SEE.Gain;
                         }
-                        If (Search_Futility.SEEGain < ((-101 * Horizon) + ((TargetPieces[Ply] == 0) * ((0 - ((12.5 * (((Horizon - 1) - Search_Futility.Reduction) * ((Horizon - 1) - Search_Futility.Reduction))) + (10 * ((Horizon - 1) - Search_Futility.Reduction)))) - (-101 * Horizon)))))
+                        If (Search_Futility.SEEGain < ((-101.5 * Horizon) + (((TargetPieces[Ply] == 0) And (PutsInCheck[Ply] == 0)) * ((0 - ((12.5 * (((Horizon - 1) - Search_Futility.Reduction) * ((Horizon - 1) - Search_Futility.Reduction))) + (10 * ((Horizon - 1) - Search_Futility.Reduction)))) - (-101.5 * Horizon)))))
                         {
                             Ret.Search_Futility.IsFutile = 1;
                         }
@@ -18310,25 +18372,34 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
                 }
             }
         }
-        If (((((Quiescence And (Ret.Search_Futility.IsFutile == 0)) And (Not ((TargetPieces[Ply] == 0)))) And (abs(TargetPieces[Ply]) < abs(SourcePieces[Ply]))) And (Not (((CheckedState[Ply] == 0) And (((StaticEval[Ply] - abs(TargetPieces[Ply])) + C.QS.FutilityMargin) > Alphas[Ply]))))) And (SearchEval[Ply] > (0 - C.MateEval)))
+    }
+    Call //("Quiescence: every move with a negative exchange value is skipped (checking moves and evasions too), and a quiet move with negative continuation history for the last two plies");
+    If (((Quiescence And (Ret.Search_Futility.IsFutile == 0)) And (PromotionPieces[Ply] == 0)) And ((abs(TargetPieces[Ply]) < abs(SourcePieces[Ply])) And (SearchEval[Ply] > (0 - C.MateEval))))
+    {
+        If (G.Profile.Mode > C.ProfilerMode.Off)
         {
+            Call Profile_CountByHorizon(C.Prof.QSEECalls)(Horizon)(Ply);
+        }
+        If (Search_Futility.SEEGain == C.Null)
+        {
+            Call SEE(Ply)((G.Config.IsScratch3 == 0));
+            Search_Futility.SEEGain = Ret.SEE.Gain;
+        }
+        If (Search_Futility.SEEGain < 0)
+        {
+            Ret.Search_Futility.IsFutile = 1;
             If (G.Profile.Mode > C.ProfilerMode.Off)
             {
-                Call Profile_CountByHorizon(C.Prof.QSEECalls)(Horizon)(Ply);
+                Call Profile_CountByHorizon(C.Prof.QSEEHits)(Horizon)(Ply);
             }
-            If (Search_Futility.SEEGain == C.Null)
-            {
-                Call SEE(Ply)((G.Config.IsScratch3 == 0));
-                Search_Futility.SEEGain = Ret.SEE.Gain;
-            }
-            If (Search_Futility.SEEGain < 0)
-            {
-                Ret.Search_Futility.IsFutile = 1;
-                If (G.Profile.Mode > C.ProfilerMode.Off)
-                {
-                    Call Profile_CountByHorizon(C.Prof.QSEEHits)(Horizon)(Ply);
-                }
-            }
+        }
+    }
+    If (((Quiescence And (Ret.Search_Futility.IsFutile == 0)) And (TargetPieces[Ply] == 0)) And ((Not ((floor((AppliedMove[Ply] / 100)) == 0))) And (SearchEval[Ply] > (0 - C.MateEval))))
+    {
+        Call HistScore(SourcePieces[Ply])(floor((AppliedMove[Ply] / 100)))(floor((AppliedMove[Ply] % 100)))(AppliedMove[Ply])(Ply)(G.Board.KPHash);
+        If ((Ret.HistScore.Cont1Score < 0) And (Ret.HistScore.Cont2Score < 0))
+        {
+            Ret.Search_Futility.IsFutile = 1;
         }
     }
 }
@@ -18336,6 +18407,8 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
 Define Search_Init (warp=true)
 {
     G.Search.IsInNullMove = 0;
+    G.Search.NmpMinPly = 0;
+    G.Search.NmpColor = 0;
     If (List.Length(BoardHist50) == 0)
     {
         List.Add(BoardHist50, 0);
@@ -18458,43 +18531,29 @@ Define Search_InitStack(string Ply)(bool Quiescence) (warp=true)
 
 Define Search_LateMoveSkip(string Ply)(string From)(string To)(string Piece) (warp=true)
 {
-    Ret.Search_LateMoveSkip.Skip = 0;
     Search_LateMoveSkip.InfoBase = ((Ply - 1) * C.CheckInfoPlyStride);
     Search_LateMoveSkip.StepDir = abs(MovePathStepInc[((From * 100) + To)]);
-    If (PlyIsOwn[Ply] == 1)
+    Ret.Search_LateMoveSkip.Skip = 1;
+    Search_LateMoveSkip.Slot = Search_LateMoveSkip.InfoBase;
+    Repeat (PinCount[Ply])
     {
-        Search_LateMoveSkip.KingIdx = G.Board.OppKingIdx;
-    }
-    Else
-    {
-        Search_LateMoveSkip.KingIdx = G.Board.OwnKingIdx;
-    }
-    Call IsReachableForAttack(Piece)(To)(Search_LateMoveSkip.KingIdx);
-    Search_LateMoveSkip.IsCheck = Ret.IsReachableForAttack.IsReachable;
-    If (Search_LateMoveSkip.IsCheck == 0)
-    {
-        Search_LateMoveSkip.Slot = Search_LateMoveSkip.InfoBase;
-        Repeat (DiscoveryCount[Ply])
+        Search_LateMoveSkip.Slot += 1;
+        If ((PinSq[Search_LateMoveSkip.Slot] == From) And (Not ((Search_LateMoveSkip.StepDir == PinRay[Search_LateMoveSkip.Slot]))))
         {
-            Search_LateMoveSkip.Slot += 1;
-            If ((DiscoverySq[Search_LateMoveSkip.Slot] == From) And (Not ((Search_LateMoveSkip.StepDir == DiscoveryRay[Search_LateMoveSkip.Slot]))))
-            {
-                Search_LateMoveSkip.IsCheck = 1;
-            }
+            Ret.Search_LateMoveSkip.Skip = 0;
         }
     }
-    If (Search_LateMoveSkip.IsCheck == 0)
+}
+
+Define Search_LmrBase(string Depth)(string Ply) (warp=true)
+{
+    Call //("stockfish-old reduction(): base reduction in plies before the integer division, and its +1 for a node that is not improving");
+    Ret.Search_LmrBase.Reduction = ((1.43 + (0.423 * (ln(LegalCount[Ply]) * ln(Depth)))) - ((Betas[Ply] - Alphas[Ply]) / (G.Search.Beta - G.Search.Alpha)));
+    Call GetImproving(Ply);
+    Ret.Search_LmrBase.NotImproving = 0;
+    If (((Not ((Ret.GetImproving.IsImproving == C.Null))) And (Ret.GetImproving.IsImproving == 0)) And ((0.423 * (ln(LegalCount[Ply]) * ln(Depth))) > 0.986))
     {
-        Ret.Search_LateMoveSkip.Skip = 1;
-        Search_LateMoveSkip.Slot = Search_LateMoveSkip.InfoBase;
-        Repeat (PinCount[Ply])
-        {
-            Search_LateMoveSkip.Slot += 1;
-            If ((PinSq[Search_LateMoveSkip.Slot] == From) And (Not ((Search_LateMoveSkip.StepDir == PinRay[Search_LateMoveSkip.Slot]))))
-            {
-                Ret.Search_LateMoveSkip.Skip = 0;
-            }
-        }
+        Ret.Search_LmrBase.NotImproving = 1;
     }
 }
 
@@ -18522,6 +18581,7 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     Call Search_InitStack(Ply)(Quiescence);
     List.ReplaceItem(LegalQuietCount, Ply, 0);
     List.ReplaceItem(LegalCount, Ply, 0);
+    List.ReplaceItem(CutoffCount, (Ply + 2), 0);
     Call Search_Draws(Ply)(Quiescence);
     If (Not ((SearchEval[Ply] == C.Null)))
     {
@@ -18780,28 +18840,21 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                 }
             }
         }
-        If (((Not (Quiescence)) And (Ply > 1)) And ((NodeTTMove[Ply] == C.Null) And (IIDState[Ply] == 0)))
+        If ((((Not (Quiescence)) And (Ply > 1)) And ((NodeTTMove[Ply] == C.Null) And (IIDState[Ply] == 0))) And (CheckedState[Ply] == 0))
         {
             Search_Main.IIRDepth = Horizon;
             If (IsPvNode[Ply] == 1)
             {
                 Search_Main.IIRDepth = (Horizon - 3);
             }
-            Else
-            {
-                If (Cutnode And (Horizon > 7.5))
-                {
-                    Search_Main.IIRDepth = (Horizon - 2);
-                }
-            }
             If (Search_Main.IIRDepth < Horizon)
             {
-                If (Search_Main.IIRDepth < 1)
+                If (Search_Main.IIRDepth < 0)
                 {
-                    Search_Main.IIRDepth = 1;
+                    Search_Main.IIRDepth = 0;
                 }
                 List.ReplaceItem(IIDState, Ply, 3);
-                Call Search_Main(Alphas[Ply])(Betas[Ply])(Search_Main.IIRDepth)(Ply)(Cutnode)(Quiescence)(ExcludedMove);
+                Call Search_Main(Alphas[Ply])(Betas[Ply])(Search_Main.IIRDepth)(Ply)(Cutnode)((Quiescence Or (Search_Main.IIRDepth < 1)))(ExcludedMove);
                 List.ReplaceItem(IIDState, Ply, 0);
                 Stop(this script);
             }
@@ -19100,9 +19153,17 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                                         Call //("Cutoff");
                                         List.ReplaceItem(MovesIdx, Ply, (MovesCount[Ply] + 1));
                                         List.ReplaceItem(PickPhase, Ply, C.PickPhase8Done);
+                                        List.ReplaceItem(CutoffCount, Ply, (CutoffCount[Ply] + 1));
                                     }
                                 }
                             }
+                        }
+                    }
+                    Else
+                    {
+                        If (Not (Quiescence))
+                        {
+                            List.ReplaceItem(CutoffCount, Ply, 0);
                         }
                     }
                     If (Not (Quiescence))
@@ -19285,6 +19346,24 @@ Define Search_NextPly(string Alpha)(string Beta)(string Horizon)(string Reductio
     Call Search_Main(Alpha)(Beta)(Search_NextPly.NextHorizon)((Ply + 1))(Cutnode)((Quiescence Or (Search_NextPly.NextHorizon < 1)))(ExcludedMove);
 }
 
+Define Search_NullVerify(string Depth)(string Ply) (warp=true)
+{
+    Search_NullVerify.NullScore = SearchEval[Ply];
+    List.ReplaceItem(SearchEval, Ply, C.Null);
+    G.Search.NmpMinPly = (Ply + floor(((3 * Depth) / 4)));
+    G.Search.NmpColor = PlyIsOwn[Ply];
+    Call Search_Main(Alphas[Ply])(Betas[Ply])(Depth)(Ply)((1 == 0))((Depth < 1))(C.Null);
+    G.Search.NmpMinPly = 0;
+    If ((Not ((SearchEval[Ply] == C.Null))) And (Not ((SearchEval[Ply] < Betas[Ply]))))
+    {
+        List.ReplaceItem(SearchEval, Ply, Search_NullVerify.NullScore);
+    }
+    Else
+    {
+        List.ReplaceItem(SearchEval, Ply, C.Null);
+    }
+}
+
 Define Search_Pruning(string Horizon)(string Ply)(bool Cutnode)(bool Quiescence)(string ExcludedMove) (warp=true)
 {
     If (((Not (Quiescence)) And (IsPvNode[Ply] == 0)) And (CheckedState[Ply] == 0))
@@ -19365,13 +19444,14 @@ Define Search_Pruning(string Horizon)(string Ply)(bool Cutnode)(bool Quiescence)
         Search_Pruning.Eval = Ret.GetCalibratedEval.Score;
         If (Not ((Search_Pruning.Eval == C.Null)))
         {
-            If ((((Horizon > 2) And (Not ((AppliedMove[(Ply - 1)] == 0)))) And (Not ((RazorState[Ply] == 2)))) And (ExcludedMove == C.Null))
+            If ((((((Horizon > 2) And (Not ((AppliedMove[(Ply - 1)] == 0)))) And (Not ((RazorState[Ply] == 2)))) And (ExcludedMove == C.Null)) And (StatScoreByPly[(Ply - 1)] < 14695)) And ((Not ((Ply < G.Search.NmpMinPly))) Or (Not ((PlyIsOwn[Ply] == G.Search.NmpColor)))))
             {
                 If (G.Profile.Mode > C.ProfilerMode.Off)
                 {
                     Call Profile_CountByHorizon(C.Prof.NMPCalls)(Horizon)(Ply);
                 }
-                If (((Not ((Search_Pruning.Eval < Betas[Ply]))) And (Not ((Search_Pruning.Eval < StaticEval[Ply])))) And (Not ((StaticEval[Ply] < ((Betas[Ply] - (7.5 * Horizon)) + 100)))))
+                Call GetImprovingImpl(Ply);
+                If (((Not ((Search_Pruning.Eval < Betas[Ply]))) And (Not ((Search_Pruning.Eval < StaticEval[Ply])))) And (Not ((StaticEval[Ply] < (((Betas[Ply] - (7.5 * Horizon)) - (Ret.GetImprovingImpl.Improvement / 15)) + 100)))))
                 {
                     If (((PlyIsOwn[Ply] == 1) And ((G.Board.OwnQueenCount + G.Board.OwnRBKCount) > 0)) Or ((PlyIsOwn[Ply] == 0) And ((G.Board.OppQueenCount + G.Board.OppRBKCount) > 0)))
                     {
@@ -19387,13 +19467,14 @@ Define Search_Pruning(string Horizon)(string Ply)(bool Cutnode)(bool Quiescence)
                             {
                                 Search_Pruning.EvalDiff = 367.5;
                             }
-                            Search_Pruning.Reduction = ((4 + floor((Horizon / 3))) + floor((Search_Pruning.EvalDiff / 73.5)));
+                            Search_Pruning.Reduction = ((3 + floor((Horizon / 3))) + floor((Search_Pruning.EvalDiff / 73.5)));
                             Call ClearMoveList(Ply);
                             Call AddMoveToList(0)(Ply)(0);
                             List.ReplaceItem(MovesIdx, Ply, 1);
                             Call ApplyMove(Ply);
                             Call Search_NextPly((0 - Betas[Ply]))((0 - (Betas[Ply] - 1)))(Horizon)(Search_Pruning.Reduction)(Ply)((Not (Cutnode)))(Quiescence)(C.Null);
                             Call RevertMove(Ply);
+                            G.Search.IsInNullMove += -1;
                             If (Not ((SearchEval[(Ply + 1)] == C.Null)))
                             {
                                 If (1 == 1)
@@ -19413,12 +19494,17 @@ Define Search_Pruning(string Horizon)(string Ply)(bool Cutnode)(bool Quiescence)
                                         {
                                             Call Profile_CountByHorizon(C.Prof.NMPHits)(Horizon)(Ply);
                                         }
-                                        G.Search.IsInNullMove += -1;
-                                        Stop(this script);
+                                        If ((G.Search.NmpMinPly == 0) And ((Horizon > 13.5) Or (Not ((abs(Betas[Ply]) < 5000)))))
+                                        {
+                                            Call Search_NullVerify(((Horizon - Search_Pruning.Reduction) - 1))(Ply);
+                                        }
+                                        If (Not ((SearchEval[Ply] == C.Null)))
+                                        {
+                                            Stop(this script);
+                                        }
                                     }
                                 }
                             }
-                            G.Search.IsInNullMove += -1;
                         }
                     }
                 }
@@ -19500,33 +19586,34 @@ Define Search_Pruning(string Horizon)(string Ply)(bool Cutnode)(bool Quiescence)
     }
 }
 
-Define Search_Reduction(string Horizon)(string Ply) (warp=true)
+Define Search_Reduction(string Horizon)(string Ply)(bool Cutnode) (warp=true)
 {
-    Search_Reduction.DangerousPush = 0;
     Ret.Search_Reduction.IsApplicable = 0;
     Ret.Search_Reduction.Reduction = 0;
-    If (abs(SourcePieces[Ply]) == GoK_OwnPawn)
+    If ((Horizon > 1) And (((IsTTPv[Ply] == 0) Or (TargetPieces[Ply] == 0)) Or (Cutnode And ((Ply > 1) And (LegalCount[(Ply - 1)] > 1)))))
     {
-        Search_Reduction.PushRank = IdxToRank[floor((AppliedMove[Ply] % 100))];
-        If (((SourcePieces[Ply] > 0) And (Search_Reduction.PushRank > 5)) Or ((SourcePieces[Ply] < 0) And (Search_Reduction.PushRank < 4)))
-        {
-            Search_Reduction.DangerousPush = 1;
-        }
-    }
-    If (Search_Reduction.DangerousPush == 1)
-    {
-        Stop(this script);
-    }
-    If ((((Horizon + PlyExtension[Ply]) > 1) And (CheckedState[Ply] == 0)) And ((TargetPieces[Ply] == 0) And (PromotionPieces[Ply] == 0)))
-    {
-        Search_Reduction.MinMoveCount = (1 + (2 * (IsPvNode[Ply] == 1)));
+        Search_Reduction.MinMoveCount = (1 + ((IsPvNode[Ply] == 1) And (Ply < 3)));
         If (LegalCount[Ply] > Search_Reduction.MinMoveCount)
         {
             Ret.Search_Reduction.IsApplicable = 1;
-            Ret.Search_Reduction.Reduction = floor(((1.43 + (0.423 * (ln(LegalCount[Ply]) * ln((Horizon + PlyExtension[Ply]))))) * 128));
+            Call Search_LmrBase(Horizon)(Ply);
+            Ret.Search_Reduction.Reduction = floor((Ret.Search_LmrBase.Reduction * 128));
             If (IsPvNode[Ply] == 1)
             {
-                Ret.Search_Reduction.Reduction += -128;
+                Ret.Search_Reduction.Reduction += (0 - ((1 + floor((15 / (3 + Horizon)))) * 128));
+            }
+            Call //("Main-line node (IsTTPv) that will probably not fail low: 2 plies less; hash move is a capture: 1 ply more; more than 3 cutoffs at the next ply in a non-PV node: 1 ply more");
+            If ((IsTTPv[Ply] == 1) And (Not ((((IsPvNode[Ply] == 1) And (Not ((NodeTTMove[Ply] == C.Null)))) And (((NodeTTType[Ply] == C.TTType.HighBound) Or (NodeTTType[Ply] == C.TTType.Exact)) And ((Not ((NodeTTHorizon[Ply] == C.Null))) And (Not ((NodeTTHorizon[Ply] < Horizon)))))))))
+            {
+                Ret.Search_Reduction.Reduction += -256;
+            }
+            If ((Not ((NodeTTMove[Ply] == C.Null))) And ((CapturesSearchedCount[Ply] > 0) And (CapturesSearched[(((Ply - 1) * 64) + 1)] == NodeTTMove[Ply])))
+            {
+                Ret.Search_Reduction.Reduction += 128;
+            }
+            If ((CutoffCount[(Ply + 1)] > 3) And (IsPvNode[Ply] == 0))
+            {
+                Ret.Search_Reduction.Reduction += 128;
             }
             If ((Ply > 1) And (LegalCount[(Ply - 1)] > 7))
             {
@@ -19579,9 +19666,8 @@ Define Search_Reduction(string Horizon)(string Ply) (warp=true)
             Call HistScore(SourcePieces[Ply])(Search_Reduction.HistFrom)(Search_Reduction.HistTo)(AppliedMove[Ply])(Ply)(Search_Reduction.KPHash);
             List.ReplaceItem(StatScoreByPly, Ply, (((((2 * Ret.HistScore.MainScore) + Ret.HistScore.Cont1Score) + Ret.HistScore.Cont2Score) + Ret.HistScore.Cont4Score) - 4334));
             Search_Reduction.StatScore = (((((2 * Ret.HistScore.MainScore) + Ret.HistScore.Cont1Score) + Ret.HistScore.Cont2Score) + Ret.HistScore.Cont4Score) - 4334);
-            Ret.Search_Reduction.Reduction += (0 - (((Search_Reduction.StatScore > 0) - (Search_Reduction.StatScore < 0)) * floor(abs(((Search_Reduction.StatScore / 15914) * 128)))));
-            Call GetImproving(Ply);
-            If (((Not ((Ret.GetImproving.IsImproving == C.Null))) And (Ret.GetImproving.IsImproving == 0)) And ((0.423 * (ln(LegalCount[Ply]) * ln((Horizon + PlyExtension[Ply])))) > 0.986))
+            Ret.Search_Reduction.Reduction += (0 - ((((Search_Reduction.StatScore > 0) - (Search_Reduction.StatScore < 0)) * floor((abs(Search_Reduction.StatScore) / 15914))) * 128));
+            If (Ret.Search_LmrBase.NotImproving == 1)
             {
                 Ret.Search_Reduction.Reduction += 128;
             }
@@ -19653,7 +19739,13 @@ Define Search_SearchCore(string Horizon)(string Ply)(bool Cutnode)(bool Quiescen
                     Call Profile_CountByHorizon(C.Prof.PVSCalls)(Horizon)(Ply);
                 }
             }
-            Call Search_NextPly((0 - (Alphas[Ply] + 1)))((0 - Alphas[Ply]))(Horizon)(0)(Ply)((Not (Cutnode)))(Quiescence)(C.Null);
+            Call //("Reduced search failed high by a wide margin (stockfish-old doDeeperSearch): re-search one ply deeper");
+            Search_SearchCore.DeeperPly = 0;
+            If (((LMRState[Ply] == 1) And (Not ((Ret.Search_SearchCore.NodeEval == C.Null)))) And (Ret.Search_SearchCore.NodeEval > ((Alphas[Ply] + 39) + (5.5 * Search_SearchCore.Reduction))))
+            {
+                Search_SearchCore.DeeperPly = -1;
+            }
+            Call Search_NextPly((0 - (Alphas[Ply] + 1)))((0 - Alphas[Ply]))(Horizon)(Search_SearchCore.DeeperPly)(Ply)((Not (Cutnode)))(Quiescence)(C.Null);
             Ret.Search_SearchCore.NodeEval = SearchEval[(Ply + 1)];
             If (Not ((Ret.Search_SearchCore.NodeEval == C.Null)))
             {
