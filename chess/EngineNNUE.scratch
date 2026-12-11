@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4075 (10.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4079 (11.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.NNUE.IsNetworkDecoded = 0;
@@ -4490,6 +4490,10 @@ Define ExitExecution (warp=false)
 Define ExportBoardFEN(string Ply) (warp=true)
 {
     ExportBoardFEN.IsPlayerTurn = (((Ply % 2) == 0) + 0);
+    If ((Ply == 0) And (BoardHistoryWasEngineMove[List.Length(BoardHistoryWasEngineMove)] == 0))
+    {
+        ExportBoardFEN.IsPlayerTurn = 0;
+    }
     ExportBoardFEN.StateIdx = Ply;
     If (Ply < 1)
     {
@@ -6747,7 +6751,7 @@ Define InitBoardPhase2 (warp=true)
         Repeat (2)
         {
             Glob.Game.IsPlayerBlack = InitBoardPhase2.BookColour;
-            Call InitBoard;
+            Call FillBoard;
             Call CalcBoardStats;
             Call InitBook;
             InitBoardPhase2.SegmentStart = (List.Length(OpeningMovesMapHash) + 1);
@@ -6757,7 +6761,8 @@ Define InitBoardPhase2 (warp=true)
             InitBoardPhase2.BookColour += 1;
         }
         Glob.Game.IsPlayerBlack = InitBoardPhase2.SavedIsPlayerBlack;
-        Call InitBoard;
+        Call FillBoard;
+        Call ResetSearchState;
         Call CalcBoardStats;
         Glob.Book.IsBuilt = 1;
     }
@@ -7206,6 +7211,29 @@ Define InitBookMap (warp=true)
     {
         List.Add(OpeningMovesMapStack, 1);
     }
+    InitBookMap.Stride = 1;
+    InitBookMap.LineIdx = 1;
+    Repeat (List.Length(OpeningMoves))
+    {
+        If ((floor((Variable.Length(OpeningMoves[InitBookMap.LineIdx]) / 4)) + 1) > InitBookMap.Stride)
+        {
+            InitBookMap.Stride = (floor((Variable.Length(OpeningMoves[InitBookMap.LineIdx]) / 4)) + 1);
+        }
+        InitBookMap.LineIdx += 1;
+    }
+    List.DeleteAll(OpeningMovesSplit);
+    InitBookMap.LineIdx = 1;
+    Repeat (List.Length(OpeningMoves))
+    {
+        InitBookMap.CharIdx = 1;
+        Repeat (InitBookMap.Stride)
+        {
+            InitBookMap.MoveStr = Operator.Join(Operator.Join(Operator.LetterOf(OpeningMoves[InitBookMap.LineIdx], InitBookMap.CharIdx), Operator.LetterOf(OpeningMoves[InitBookMap.LineIdx], (InitBookMap.CharIdx + 1))), Operator.Join(Operator.LetterOf(OpeningMoves[InitBookMap.LineIdx], (InitBookMap.CharIdx + 2)), Operator.LetterOf(OpeningMoves[InitBookMap.LineIdx], (InitBookMap.CharIdx + 3))));
+            List.Add(OpeningMovesSplit, (InitBookMap.MoveStr + 0));
+            InitBookMap.CharIdx += 4;
+        }
+        InitBookMap.LineIdx += 1;
+    }
     Call CreateCurrentBoardHash;
     Call InitBookMapImpl((1 + Glob.Game.IsPlayerBlack))(0)("")((1 == 1));
 }
@@ -7215,34 +7243,30 @@ Define InitBookMapImpl(string Ply)(string GameMovesLen)(string Move)(bool Init) 
     Call //("Book moves of the current position: the move after GameMovesLen characters of every line still matching, then the same for each such move one ply deeper");
     List.DeleteAll(OpeningMovesRes);
     InitBookMapImpl.OpeningMovesMapStackIdx = 1;
+    InitBookMapImpl.Stride = (List.Length(OpeningMovesSplit) / List.Length(OpeningMoves));
     Repeat (List.Length(OpeningMovesMapStack))
     {
         InitBookMapImpl.IsEqual = 0;
-        InitBookMapImpl.Line = OpeningMoves[InitBookMapImpl.OpeningMovesMapStackIdx];
+        InitBookMapImpl.SplitIdx = ((((InitBookMapImpl.OpeningMovesMapStackIdx - 1) * InitBookMapImpl.Stride) + (GameMovesLen / 4)) + 1);
         InitBookMapImpl.StackValue = OpeningMovesMapStack[InitBookMapImpl.OpeningMovesMapStackIdx];
         If ((InitBookMapImpl.StackValue % 2) == 1)
         {
             InitBookMapImpl.IsEqual = 1;
-            InitBookMapImpl.CharIdx = 1;
             If (Not (Init))
             {
-                Repeat Until ((InitBookMapImpl.IsEqual == 0) Or (InitBookMapImpl.CharIdx > 4))
+                If (Not (((OpeningMovesSplit[InitBookMapImpl.SplitIdx] + 0) == (Move + 0))))
                 {
-                    If (Not ((Operator.LetterOf(Move, InitBookMapImpl.CharIdx) == Operator.LetterOf(InitBookMapImpl.Line, (GameMovesLen + InitBookMapImpl.CharIdx)))))
-                    {
-                        InitBookMapImpl.IsEqual = 0;
-                    }
-                    InitBookMapImpl.CharIdx += 1;
+                    InitBookMapImpl.IsEqual = 0;
                 }
+                InitBookMapImpl.SplitIdx += 1;
             }
         }
         If (InitBookMapImpl.IsEqual == 1)
         {
-            InitBookMapImpl.CharPos = (GameMovesLen + InitBookMapImpl.CharIdx);
-            InitBookMapImpl.MoveStr = Operator.Join(Operator.Join(Operator.LetterOf(InitBookMapImpl.Line, InitBookMapImpl.CharPos), Operator.LetterOf(InitBookMapImpl.Line, (InitBookMapImpl.CharPos + 1))), Operator.Join(Operator.LetterOf(InitBookMapImpl.Line, (InitBookMapImpl.CharPos + 2)), Operator.LetterOf(InitBookMapImpl.Line, (InitBookMapImpl.CharPos + 3))));
-            If (Not ((InitBookMapImpl.MoveStr == "")))
+            InitBookMapImpl.BookMoveNum = (OpeningMovesSplit[InitBookMapImpl.SplitIdx] + 0);
+            If (InitBookMapImpl.BookMoveNum > 0)
             {
-                List.Add(OpeningMovesRes, (InitBookMapImpl.MoveStr + 0));
+                List.Add(OpeningMovesRes, InitBookMapImpl.BookMoveNum);
             }
             List.ReplaceItem(OpeningMovesMapStack, InitBookMapImpl.OpeningMovesMapStackIdx, ((InitBookMapImpl.StackValue * 2) + 1));
         }
@@ -10668,6 +10692,10 @@ Define PickMove(string Ply)(bool Quiescence)(bool UpdateNNUE) (warp=true)
         }
         If (Not (((PickMove.Move + 0) == (Const.Null + 0))))
         {
+            If (Board[(floor(PickMove.Move) - (100 * floor((PickMove.Move / 100))))] == 0)
+            {
+                Call CalcBoardAttackedOnDemand(PickMove.Ply)(Quiescence)((1 == 0))(99);
+            }
             Call ClearMoveList(PickMove.Ply);
             Call AddMoveToList(PickMove.Move)(PickMove.Ply)(9100000);
             List.ReplaceItem(PickPhase, PickMove.Ply, Const.PickPhase2GenerateCaptures);
@@ -10698,6 +10726,7 @@ Define PickMove(string Ply)(bool Quiescence)(bool UpdateNNUE) (warp=true)
         Else
         {
             List.ReplaceItem(PickCaptureStageDone, PickMove.Ply, 1);
+            Call CalcBoardAttackedOnDemand(PickMove.Ply)(Quiescence)((1 == 0))(99);
             Call GenMovesWrapper(PickMove.Ply)((1 == 0))((1 == 1))((1 == 0));
             Call PickMove.StashBadCaptures(PickMove.Ply);
             List.ReplaceItem(MovesIdx, PickMove.Ply, 0);
@@ -10711,6 +10740,7 @@ Define PickMove(string Ply)(bool Quiescence)(bool UpdateNNUE) (warp=true)
     Call //("Phases 4-5: killer moves 1 and 2, then the counter move to the opponent's last move, each if quiet, legal here and not picked yet");
     If ((PickPhase[PickMove.Ply] + 0) == (Const.PickPhase4GenerateRefutations + 0))
     {
+        Call CalcBoardAttackedOnDemand(PickMove.Ply)(Quiescence)((1 == 0))(99);
         Call PrepareKillers(PickMove.Ply);
         PickMove.CounterMove = Const.Null;
         PickMove.PrevMove = AppliedMove[(PickMove.Ply - 1)];
@@ -10739,7 +10769,7 @@ Define PickMove(string Ply)(bool Quiescence)(bool UpdateNNUE) (warp=true)
     If ((PickPhase[PickMove.Ply] + 0) == (Const.PickPhase6GenerateRemaining + 0))
     {
         PickMove.CapturesOnly = ((Quiescence And (Not ((SPQsQuiets[PickMove.Ply] == 1)))) + 0);
-        Call CalcBoardAttackedOnDemand(PickMove.Ply)(Quiescence)((Not (Quiescence)))(99);
+        Call CalcBoardAttackedOnDemand(PickMove.Ply)(((PickMove.CapturesOnly == 1) Or (Quiescence And (CheckedState[PickMove.Ply] == 1))))((1 == 0))(99);
         Call GenMovesWrapper(PickMove.Ply)((1 == 0))((PickMove.CapturesOnly == 1))((PickCaptureStageDone[PickMove.Ply] == 1));
         If (PickCaptureStageDone[PickMove.Ply] == 1)
         {
@@ -12399,15 +12429,6 @@ Define SearchWrp.Iter (warp=true)
         }
         If ((Glob.Search.IsTimeout == 0) And (SearchWrp.Iter.IsAspirationFail == 1))
         {
-            If (Glob.Config.IsDCI == 0)
-            {
-                SearchWrp.Iter.Now = (Sensing.DaysSince2000() * 86400);
-                If (SearchWrp.Iter.Now > Glob.SearchWrp.NextUIUpdate)
-                {
-                    Call OnProgressChanged((((SearchWrp.Iter.Now - Glob.Search.ThinkTimeStart) / Glob.SearchWrp.ProgressLimit) * 100));
-                    Call PublishTimers((SearchWrp.Iter.Now - Glob.Search.ThinkTimeStart));
-                }
-            }
             If ((SearchWrp.Iter.IsTimedGame == 1) And (SearchWrp.Iter.IsFailLow == 1))
             {
                 Glob.SearchWrp.ThinkTimeLimit = Glob.SearchWrp.MaxThinkTime;
