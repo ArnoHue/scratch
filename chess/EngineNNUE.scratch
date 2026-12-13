@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4097 (11.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4110 (12.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.NNUE.IsNetworkDecoded = 0;
@@ -1460,12 +1460,11 @@ Define AdjustEvalScore(string Ply)(string RawEval) (warp=true)
     }
 }
 
-Define ApplyLight(string Ply) (warp=true)
+Define ApplyLight(string Ply)(string Move) (warp=true)
 {
     Call //("Board, king squares and hash only (no piece counts or en passant state), for the opening book map; undone by RevertLight");
     List.ReplaceItem(PreviousBoardHash, Ply, Glob.Board.CurrentHash);
-    Call GetCurrentMove(Ply);
-    ApplyLight.Move = Ret.GetCurrentMove.Move;
+    ApplyLight.Move = Move;
     List.ReplaceItem(AppliedMove, Ply, ApplyLight.Move);
     ApplyLight.SourceIdx = floor((ApplyLight.Move / 100));
     If (ApplyLight.SourceIdx > 0)
@@ -1590,7 +1589,6 @@ Define ApplyMove(string Ply)(bool UpdateNNUE) (warp=true)
     List.ReplaceItem(EnPassantTarget, ApplyMove.Ply, Const.Null);
     List.ReplaceItem(PutsInCheck, ApplyMove.Ply, 0);
     List.ReplaceItem(PreviousBoardHash, ApplyMove.Ply, Glob.Board.CurrentHash);
-    List.ReplaceItem(PreviousBoardHashKP, ApplyMove.Ply, Glob.Board.KPHash);
     List.ReplaceItem(PreviousNonPawnHashOwn, ApplyMove.Ply, Glob.Board.NonPawnHashOwn);
     List.ReplaceItem(PreviousNonPawnHashOpp, ApplyMove.Ply, Glob.Board.NonPawnHashOpp);
     List.ReplaceItem(PreviousMajorHash, ApplyMove.Ply, Glob.Board.MajorHash);
@@ -1625,7 +1623,6 @@ Define ApplyMove(string Ply)(bool UpdateNNUE) (warp=true)
         }
         If ((ApplyMove.SourcePieceType + 0) == (GoK_BlackPawn + 0))
         {
-            Glob.Board.KPHash += ApplyMove.MoveHash;
             If (Not ((IdxToFile[ApplyMove.SourceIdx] == IdxToFile[ApplyMove.TargetIdx])))
             {
                 If (ApplyMove.TargetPiece == 0)
@@ -1702,7 +1699,6 @@ Define ApplyMove(string Ply)(bool UpdateNNUE) (warp=true)
                 List.ReplaceItem(PromotionPieces, ApplyMove.Ply, ApplyMove.PromotionPiece);
                 Call GetPiecePosHash(ApplyMove.SourcePiece)(ApplyMove.TargetIdx);
                 Glob.Board.CurrentHash = (Glob.Board.CurrentHash - Ret.GetPiecePosHash.Hash);
-                Glob.Board.KPHash = (Glob.Board.KPHash - Ret.GetPiecePosHash.Hash);
                 List.ReplaceItem(Board, ApplyMove.TargetIdx, ApplyMove.PromotionPiece);
                 Call GetPiecePosHash(ApplyMove.PromotionPiece)(ApplyMove.TargetIdx);
                 Glob.Board.CurrentHash = (Glob.Board.CurrentHash + Ret.GetPiecePosHash.Hash);
@@ -1743,7 +1739,6 @@ Define ApplyMove(string Ply)(bool UpdateNNUE) (warp=true)
                     Glob.Board.OppKingIdx = ApplyMove.TargetIdx;
                     ApplyMove.MoverFlag = 6;
                 }
-                Glob.Board.KPHash += ApplyMove.MoveHash;
             }
             If ((ApplyMove.SourcePieceType + 0) == (GoK_BlackRook + 0))
             {
@@ -1792,10 +1787,6 @@ Define ApplyMove(string Ply)(bool UpdateNNUE) (warp=true)
             If (((ApplyMove.TargetPieceType + 0) == (GoK_BlackRook + 0)) Or ((ApplyMove.TargetPieceType + 0) == (GoK_BlackQueen + 0)))
             {
                 Glob.Board.MajorHash += ApplyMove.CaptureHash;
-            }
-            If (((ApplyMove.TargetPieceType + 0) == (GoK_BlackPawn + 0)) Or (ApplyMove.TargetPieceType == GoK_BlackKing))
-            {
-                Glob.Board.KPHash += ApplyMove.CaptureHash;
             }
             If (ApplyMove.TargetPiece > 0)
             {
@@ -2300,8 +2291,60 @@ Define CalcBoardAttackedOnDemand(string Ply)(bool Quiescence)(bool ForceOnCheck)
     {
         If ((ForceOnCheck And (CheckedState[Ply] == 1)) Or ((Not (Quiescence)) And (Not ((Ply > Horizon)))))
         {
-            Call CalcBoardAttackedByMove((Ply + 1));
-            Call StoreAttackInfo(Ply);
+            Call ClearMoveList((Ply + 1));
+            CalcBoardAttackedOnDemand.Base = ((Ply - 1) * Const.SnapshotPlyStride);
+            CalcBoardAttackedOnDemand.SqIdx = 1;
+            Repeat (64)
+            {
+                List.ReplaceItem(PersistedBoardAttackedSnapshot, (CalcBoardAttackedOnDemand.Base + CalcBoardAttackedOnDemand.SqIdx), 0);
+                CalcBoardAttackedOnDemand.SqIdx += 1;
+            }
+            CalcBoardAttackedOnDemand.Sign = (1 - (2 * (PlyIsOwn[Ply] == 1)));
+            CalcBoardAttackedOnDemand.IsChecked = 0;
+            CalcBoardAttackedOnDemand.SqIdx = 1;
+            Repeat (64)
+            {
+                CalcBoardAttackedOnDemand.Piece = (Board[CalcBoardAttackedOnDemand.SqIdx] + 0);
+                If ((CalcBoardAttackedOnDemand.Piece * CalcBoardAttackedOnDemand.Sign) > 0)
+                {
+                    CalcBoardAttackedOnDemand.GroupBase = ((CalcBoardAttackedOnDemand.SqIdx - 1) * Const.AtkGroup.PerSquare);
+                    CalcBoardAttackedOnDemand.PieceIdx = ((PieceIdxLookup[abs(CalcBoardAttackedOnDemand.Piece)] + 0) + (6 * (CalcBoardAttackedOnDemand.Piece < 0)));
+                    CalcBoardAttackedOnDemand.RayIdx = (AtkStart[(CalcBoardAttackedOnDemand.GroupBase + (PieceAtkGroupFrom[CalcBoardAttackedOnDemand.PieceIdx] + 0))] + 0);
+                    CalcBoardAttackedOnDemand.End = (AtkStart[(CalcBoardAttackedOnDemand.GroupBase + (PieceAtkGroupTo[CalcBoardAttackedOnDemand.PieceIdx] + 0))] + 0);
+                    Repeat Until (Not ((CalcBoardAttackedOnDemand.RayIdx < CalcBoardAttackedOnDemand.End)))
+                    {
+                        CalcBoardAttackedOnDemand.Target = (RayTgt[CalcBoardAttackedOnDemand.RayIdx] + 0);
+                        If (PersistedBoardAttackedSnapshot[(CalcBoardAttackedOnDemand.Base + CalcBoardAttackedOnDemand.Target)] == 0)
+                        {
+                            List.ReplaceItem(PersistedBoardAttackedSnapshot, (CalcBoardAttackedOnDemand.Base + CalcBoardAttackedOnDemand.Target), 1);
+                        }
+                        CalcBoardAttackedOnDemand.TargetPiece = (Board[CalcBoardAttackedOnDemand.Target] + 0);
+                        If (CalcBoardAttackedOnDemand.TargetPiece == 0)
+                        {
+                            CalcBoardAttackedOnDemand.RayIdx += 1;
+                        }
+                        Else
+                        {
+                            If ((CalcBoardAttackedOnDemand.TargetPiece * CalcBoardAttackedOnDemand.Sign) == (GoK_WhiteKing + 0))
+                            {
+                                CalcBoardAttackedOnDemand.IsChecked = 1;
+                            }
+                            CalcBoardAttackedOnDemand.RayIdx = (RayNext[CalcBoardAttackedOnDemand.RayIdx] + 0);
+                        }
+                    }
+                }
+                CalcBoardAttackedOnDemand.SqIdx += 1;
+            }
+            If (CalcBoardAttackedOnDemand.Sign > 0)
+            {
+                Glob.Board.IsOppSideChecked = CalcBoardAttackedOnDemand.IsChecked;
+            }
+            Else
+            {
+                Glob.Board.IsOwnSideChecked = CalcBoardAttackedOnDemand.IsChecked;
+            }
+            List.ReplaceItem(CheckedState, Ply, CalcBoardAttackedOnDemand.IsChecked);
+            Call TTStoreNode(Glob.Board.CurrentHash)(Ply)(Const.Null)(Const.Null)(Const.TTType.None)(Const.Null)(Const.Null)(Const.Null);
             List.ReplaceItem(BoardAttackedCalculated, Ply, 1);
         }
     }
@@ -2316,7 +2359,6 @@ Define CalcBoardStats (warp=true)
     Glob.Board.NonPawnHashOwn = 0;
     Glob.Board.NonPawnHashOpp = 0;
     Glob.Board.MajorHash = 0;
-    Glob.Board.KPHash = 0;
     CalcBoardStats.SqIdx = 1;
     Repeat (8)
     {
@@ -2384,10 +2426,6 @@ Define CalcBoardStats (warp=true)
         If ((CalcBoardStats.PieceType == GoK_BlackRook) Or (CalcBoardStats.PieceType == GoK_BlackQueen))
         {
             Glob.Board.MajorHash = (Glob.Board.MajorHash + Ret.GetPiecePosHash.Hash);
-        }
-        If ((CalcBoardStats.PieceType == GoK_BlackPawn) Or (CalcBoardStats.PieceType == GoK_BlackKing))
-        {
-            Glob.Board.KPHash = (Glob.Board.KPHash + Ret.GetPiecePosHash.Hash);
         }
         If (CalcBoardStats.Piece == GoK_WhiteQueen)
         {
@@ -2557,12 +2595,11 @@ Define ClearTTImpl(string Size) (warp=true)
 
 Define CreateCurrentBoardHash (warp=true)
 {
-    Call //("Position hash and its partial hashes (non-pawn pieces per side, rooks and queens, kings and pawns) summed over the board");
+    Call //("Position hash and its partial hashes (non-pawn pieces per side, rooks and queens) summed over the board");
     Glob.Board.CurrentHash = 0;
     Glob.Board.NonPawnHashOwn = 0;
     Glob.Board.NonPawnHashOpp = 0;
     Glob.Board.MajorHash = 0;
-    Glob.Board.KPHash = 0;
     CreateCurrentBoardHash.SqIdx = 1;
     Repeat (64)
     {
@@ -2584,10 +2621,6 @@ Define CreateCurrentBoardHash (warp=true)
         If ((CreateCurrentBoardHash.PieceType == GoK_BlackRook) Or (CreateCurrentBoardHash.PieceType == GoK_BlackQueen))
         {
             Glob.Board.MajorHash = (Glob.Board.MajorHash + Ret.GetPiecePosHash.Hash);
-        }
-        If ((CreateCurrentBoardHash.PieceType == GoK_BlackPawn) Or (CreateCurrentBoardHash.PieceType == GoK_BlackKing))
-        {
-            Glob.Board.KPHash = (Glob.Board.KPHash + Ret.GetPiecePosHash.Hash);
         }
         CreateCurrentBoardHash.SqIdx += 1;
     }
@@ -4959,11 +4992,7 @@ Define GetCorrHistIndices(string Ply) (warp=true)
 {
     Call //("Correction-history indices (100000 entries per ply and table): pawn, non-pawn per side, major-piece keys; continuation keys of the moves 1 + 2 and 1 + 4 plies back (piece-to key < 804)");
     GetCorrHistIndices.BaseIdx = PlyCorrectionBaseIdx[Ply];
-    Ret.GetCorrHistIndices.PawnKey = Glob.Board.KPHash;
-    Call GetPiecePosHash(Board[Glob.Board.OppKingIdx])(Glob.Board.OppKingIdx);
-    Ret.GetCorrHistIndices.PawnKey = (Ret.GetCorrHistIndices.PawnKey - Ret.GetPiecePosHash.Hash);
-    Call GetPiecePosHash(Board[Glob.Board.OwnKingIdx])(Glob.Board.OwnKingIdx);
-    Ret.GetCorrHistIndices.PawnKey = (Ret.GetCorrHistIndices.PawnKey - Ret.GetPiecePosHash.Hash);
+    Ret.GetCorrHistIndices.PawnKey = ((Glob.Board.CurrentHash - Glob.Board.NonPawnHashOwn) - Glob.Board.NonPawnHashOpp);
     Ret.GetCorrHistIndices.CorrIdx = ((GetCorrHistIndices.BaseIdx + (Ret.GetCorrHistIndices.PawnKey % Const.CorrHist.SideSize)) + 1);
     Ret.GetCorrHistIndices.NonPawnOwnKey = Glob.Board.NonPawnHashOwn;
     Ret.GetCorrHistIndices.NonPawnOwnIdx = ((GetCorrHistIndices.BaseIdx + (Ret.GetCorrHistIndices.NonPawnOwnKey % Const.CorrHist.SideSize)) + 1);
@@ -6165,6 +6194,34 @@ Define InitAttackWalk (warp=true)
         List.Add(PieceAtkGroupTo, (Operator.LetterOf(643235743235, InitAttackWalk.PieceIdx) + 0));
         InitAttackWalk.PieceIdx += 1;
     }
+    List.DeleteAll(KingCheckSquares);
+    List.DeleteAll(KingCheckSquaresCount);
+    Repeat ((64 * 40))
+    {
+        List.Add(KingCheckSquares, 0);
+    }
+    InitAttackWalk.KingIdx = 1;
+    Repeat (64)
+    {
+        InitAttackWalk.Count = 0;
+        InitAttackWalk.SqIdx = 1;
+        Repeat (64)
+        {
+            InitAttackWalk.FileDelta = abs((IdxToFile[InitAttackWalk.SqIdx] - IdxToFile[InitAttackWalk.KingIdx]));
+            InitAttackWalk.RankDelta = abs((IdxToRank[InitAttackWalk.SqIdx] - IdxToRank[InitAttackWalk.KingIdx]));
+            If (Not ((InitAttackWalk.SqIdx == InitAttackWalk.KingIdx)))
+            {
+                If (((InitAttackWalk.FileDelta == 0) Or (InitAttackWalk.RankDelta == 0)) Or ((InitAttackWalk.FileDelta == InitAttackWalk.RankDelta) Or ((InitAttackWalk.FileDelta * InitAttackWalk.RankDelta) == 2)))
+                {
+                    InitAttackWalk.Count += 1;
+                    List.ReplaceItem(KingCheckSquares, (((InitAttackWalk.KingIdx - 1) * 40) + InitAttackWalk.Count), InitAttackWalk.SqIdx);
+                }
+            }
+            InitAttackWalk.SqIdx += 1;
+        }
+        List.Add(KingCheckSquaresCount, InitAttackWalk.Count);
+        InitAttackWalk.KingIdx += 1;
+    }
     InitAttackWalk.SquareIdx = 1;
     Repeat (64)
     {
@@ -6367,7 +6424,7 @@ Define InitBoard (warp=true)
     Const.TTType.HighBound = 2;
     Const.TTType.LowBound = 3;
     Const.TTType.Exact = 4;
-    Const.MaxPlyStackFrames = 70;
+    Const.MaxPlyStackFrames = 128;
     Const.Prof.TTNodeProbe = 0;
     Const.Prof.TTNodeHit = 64;
     Const.Prof.RazoringCalls = 128;
@@ -7302,8 +7359,8 @@ Define InitBookMapImpl(string Ply)(string GameMovesLen)(string Move)(bool Init) 
         List.ReplaceItem(MovesIdx, Ply, 1);
         Repeat (MovesCount[Ply])
         {
-            Call ApplyLight(Ply);
             Call GetCurrentMove(Ply);
+            Call ApplyLight(Ply)(Ret.GetCurrentMove.Move);
             Call GetNormalizedMove(AppliedMove[Ply]);
             If Init
             {
@@ -7990,12 +8047,10 @@ Define InitSEELists (warp=true)
     Call //("SEE exchange steps: item 1 = the move, then at most one step per other piece on the board");
     List.DeleteAll(SEE.StepFrom);
     List.DeleteAll(SEE.StepPiece);
-    List.DeleteAll(SEE.StepVictim);
     Repeat (64)
     {
         List.Add(SEE.StepFrom, 0);
         List.Add(SEE.StepPiece, 0);
-        List.Add(SEE.StepVictim, 0);
     }
 }
 
@@ -9124,7 +9179,8 @@ Define IsDrawByStalemate(string Ply) (warp=true)
     List.ReplaceItem(MovesIdx, Ply, 1);
     Repeat (MovesCount[Ply])
     {
-        Call ApplyLight(Ply);
+        Call GetCurrentMove(Ply);
+        Call ApplyLight(Ply)(Ret.GetCurrentMove.Move);
         Call CalcAttacked((Ply + 1));
         If (((PlyIsOwn[Ply] == 1) And (Glob.Board.IsOwnSideChecked == 0)) Or ((PlyIsOwn[Ply] == 0) And (Glob.Board.IsOppSideChecked == 0)))
         {
@@ -9181,10 +9237,7 @@ Define IsLosingCapture(string Ply)(string Move)(string AttackerPiece)(string Vic
             Stop(this script);
         }
         IsLosingCapture.SEEPly = (Ply + 2);
-        Call ClearMoveList(IsLosingCapture.SEEPly);
-        Call AddMoveToList(Move)(IsLosingCapture.SEEPly)(0);
-        List.ReplaceItem(MovesIdx, IsLosingCapture.SEEPly, 1);
-        Call ApplyLight(IsLosingCapture.SEEPly);
+        Call ApplyLight(IsLosingCapture.SEEPly)(Move);
         Call SEE(IsLosingCapture.SEEPly)((1 == 1))(IsLosingCapture.Margin);
         Call RevertLight(IsLosingCapture.SEEPly);
         If (Ret.SEE.Ok == 0)
@@ -9735,10 +9788,7 @@ Define MoveScore(string SourcePieceParam)(string TargetPieceParam)(string FromId
         If (Ret.IsReachableForAttack.IsReachable == 1)
         {
             MoveScore.SEEPly = (MoveScore.Ply + 2);
-            Call ClearMoveList(MoveScore.SEEPly);
-            Call AddMoveToList(MoveScore.Move)(MoveScore.SEEPly)(0);
-            List.ReplaceItem(MovesIdx, MoveScore.SEEPly, 1);
-            Call ApplyLight(MoveScore.SEEPly);
+            Call ApplyLight(MoveScore.SEEPly)(MoveScore.Move);
             Call SEE(MoveScore.SEEPly)((1 == 1))(-43);
             Call RevertLight(MoveScore.SEEPly);
             If (Ret.SEE.Ok == 1)
@@ -10880,10 +10930,7 @@ Define PickMove.Iterate(string Ply)(string NextPhase)(bool UpdateNNUE) (warp=tru
                 {
                     If ((((Not ((PickMove.Iterate.Victim == 0))) And (abs(PickMove.Iterate.Victim) < abs(PickMove.Iterate.Piece))) And (Not ((StaticEval[PickMove.Iterate.Ply] == Const.Null)))) And (PickMove.Iterate.SearchEval > (0 - Const.AbsMinCheckmateEval)))
                     {
-                        Call ClearMoveList(PickMove.Iterate.SEEPly);
-                        Call AddMoveToList(PickMove.Iterate.Move)(PickMove.Iterate.SEEPly)(0);
-                        List.ReplaceItem(MovesIdx, PickMove.Iterate.SEEPly, 1);
-                        Call ApplyLight(PickMove.Iterate.SEEPly);
+                        Call ApplyLight(PickMove.Iterate.SEEPly)(PickMove.Iterate.Move);
                         Call SEE(PickMove.Iterate.SEEPly)((Glob.Config.IsScratch3 == 0))(-96);
                         Call RevertLight(PickMove.Iterate.SEEPly);
                         If (Ret.SEE.Ok == 0)
@@ -10919,6 +10966,37 @@ Define PickMove.Iterate(string Ply)(string NextPhase)(bool UpdateNNUE) (warp=tru
                                     {
                                         PickMove.Iterate.IsLateSkip = 1;
                                         List.ReplaceItem(SPSkipQuiets, PickMove.Iterate.Ply, 1);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    If ((PickMove.Iterate.IsLateSkip == 1) And (PickMove.Iterate.IsQS == 0))
+                    {
+                        If (PickMove.Iterate.Piece > 0)
+                        {
+                            PickMove.Iterate.KingIdx = Glob.Board.OppKingIdx;
+                        }
+                        Else
+                        {
+                            PickMove.Iterate.KingIdx = Glob.Board.OwnKingIdx;
+                        }
+                        Call IsReachableForAttack(PickMove.Iterate.Piece)(PickMove.Iterate.To)(PickMove.Iterate.KingIdx);
+                        If (Ret.IsReachableForAttack.IsReachable == 1)
+                        {
+                            PickMove.Iterate.IsLateSkip = 0;
+                        }
+                        Else
+                        {
+                            PickMove.Iterate.CheckSlot = ((PickMove.Iterate.Ply - 1) * Const.CheckInfoPlyStride);
+                            Repeat (DiscoveryCount[PickMove.Iterate.Ply])
+                            {
+                                PickMove.Iterate.CheckSlot += 1;
+                                If (DiscoverySq[PickMove.Iterate.CheckSlot] == PickMove.Iterate.From)
+                                {
+                                    If (Not ((abs(MovePathStepInc[((PickMove.Iterate.From * 100) + PickMove.Iterate.To)]) == DiscoveryRay[PickMove.Iterate.CheckSlot])))
+                                    {
+                                        PickMove.Iterate.IsLateSkip = 0;
                                     }
                                 }
                             }
@@ -10963,8 +11041,11 @@ Define PickMove.SortQuietsPartial(string Ply)(string MinScore) (warp=true)
         {
             PickMove.SortQuietsPartial.HeldMove = CalcMovesMoveList[PickMove.SortQuietsPartial.ScanIdx];
             PickMove.SortQuietsPartial.SortedEndIdx += 1;
-            List.ReplaceItem(CalcMovesMoveList, PickMove.SortQuietsPartial.ScanIdx, CalcMovesMoveList[PickMove.SortQuietsPartial.SortedEndIdx]);
-            List.ReplaceItem(CalcMovesScoreList, PickMove.SortQuietsPartial.ScanIdx, CalcMovesScoreList[PickMove.SortQuietsPartial.SortedEndIdx]);
+            If (Not ((PickMove.SortQuietsPartial.SortedEndIdx == PickMove.SortQuietsPartial.ScanIdx)))
+            {
+                List.ReplaceItem(CalcMovesMoveList, PickMove.SortQuietsPartial.ScanIdx, CalcMovesMoveList[PickMove.SortQuietsPartial.SortedEndIdx]);
+                List.ReplaceItem(CalcMovesScoreList, PickMove.SortQuietsPartial.ScanIdx, CalcMovesScoreList[PickMove.SortQuietsPartial.SortedEndIdx]);
+            }
             PickMove.SortQuietsPartial.InsertIdx = PickMove.SortQuietsPartial.SortedEndIdx;
             Repeat Until ((PickMove.SortQuietsPartial.InsertIdx == 1) Or (Not ((CalcMovesScoreList[(PickMove.SortQuietsPartial.InsertIdx - 1)] < PickMove.SortQuietsPartial.HeldScore))))
             {
@@ -10972,8 +11053,11 @@ Define PickMove.SortQuietsPartial(string Ply)(string MinScore) (warp=true)
                 List.ReplaceItem(CalcMovesScoreList, PickMove.SortQuietsPartial.InsertIdx, CalcMovesScoreList[(PickMove.SortQuietsPartial.InsertIdx - 1)]);
                 PickMove.SortQuietsPartial.InsertIdx += -1;
             }
-            List.ReplaceItem(CalcMovesMoveList, PickMove.SortQuietsPartial.InsertIdx, PickMove.SortQuietsPartial.HeldMove);
-            List.ReplaceItem(CalcMovesScoreList, PickMove.SortQuietsPartial.InsertIdx, PickMove.SortQuietsPartial.HeldScore);
+            If (Not ((PickMove.SortQuietsPartial.InsertIdx == PickMove.SortQuietsPartial.ScanIdx)))
+            {
+                List.ReplaceItem(CalcMovesMoveList, PickMove.SortQuietsPartial.InsertIdx, PickMove.SortQuietsPartial.HeldMove);
+                List.ReplaceItem(CalcMovesScoreList, PickMove.SortQuietsPartial.InsertIdx, PickMove.SortQuietsPartial.HeldScore);
+            }
         }
         PickMove.SortQuietsPartial.ScanIdx += 1;
     }
@@ -11713,7 +11797,6 @@ Define ResetSearchState (warp=true)
     List.DeleteAll(PickedPseudoLegalMovesCount);
     List.DeleteAll(PlyExtension);
     List.DeleteAll(PreviousBoardHash);
-    List.DeleteAll(PreviousBoardHashKP);
     List.DeleteAll(PreviousNonPawnHashOpp);
     List.DeleteAll(PreviousNonPawnHashOwn);
     List.DeleteAll(PreviousMajorHash);
@@ -11741,7 +11824,6 @@ Define ResetSearchState (warp=true)
     List.DeleteAll(TargetPieces);
     List.DeleteAll(TargetPiecesIdx);
     List.DeleteAll(PersistedBoardAttackedSnapshot);
-    List.DeleteAll(PersistedBoardAttackerSnapshot);
     List.DeleteAll(PickedLegalMovesCount);
     List.DeleteAll(PickedLegalMovesCountQuiet);
     Call //("One item per ply, two killer moves per ply; PlyContKey 13615 = 35 * 389, the continuation key of the null move");
@@ -11762,7 +11844,6 @@ Define ResetSearchState (warp=true)
         List.Add(MovesIdxBestMove, Const.Null);
         List.Add(TargetPieces, Const.Null);
         List.Add(PreviousBoardHash, 0);
-        List.Add(PreviousBoardHashKP, 0);
         List.Add(PreviousNonPawnHashOwn, 0);
         List.Add(PreviousNonPawnHashOpp, 0);
         List.Add(PreviousMajorHash, 0);
@@ -11842,7 +11923,6 @@ Define ResetSearchState (warp=true)
     Repeat ((Const.SnapshotPlyStride * Const.MaxPlyStackFrames))
     {
         List.Add(PersistedBoardAttackedSnapshot, 0);
-        List.Add(PersistedBoardAttackerSnapshot, 0);
     }
     MoveScore.ThreatKeyHash = Const.Null;
     MoveScore.ThreatKeySq = Const.Null;
@@ -12196,7 +12276,6 @@ Define RevertMove(num Ply) (warp=true)
         }
     }
     Glob.Board.CurrentHash = (PreviousBoardHash[RevertMove.Ply] + 0);
-    Glob.Board.KPHash = (PreviousBoardHashKP[RevertMove.Ply] + 0);
     Glob.Board.NonPawnHashOwn = PreviousNonPawnHashOwn[RevertMove.Ply];
     Glob.Board.NonPawnHashOpp = PreviousNonPawnHashOpp[RevertMove.Ply];
     Glob.Board.MajorHash = PreviousMajorHash[RevertMove.Ply];
@@ -12693,7 +12772,7 @@ Define SearchWrp.Prep (warp=true)
     SP.Optimism = 0;
     List.DeleteAll(RootLineMoves);
     List.DeleteAll(RootLineEvals);
-    Glob.SearchWrp.MaxSearchPly = (Const.MaxPlyStackFrames - 30);
+    Glob.SearchWrp.MaxSearchPly = 40;
     Glob.SearchWrp.ThinkTimeLimit = 20;
     If (((Glob.Config.IsDCI == 0) And (Glob.Config.IsScratch3 == 1)) And (Not ((Glob.Config.Level < 6))))
     {
@@ -13012,7 +13091,7 @@ Define Search_DetectExtension(string Horizon)(string Ply)(bool Quiescence) (warp
             Stop(this script);
         }
         Search_DetectExtension.HashMove = NodeTTMove[Ply];
-        If (((PlyExtension[Ply] == 0) And (Ply > 1)) And (((Not ((SingularState[Ply] == 1))) And (Not ((Search_DetectExtension.HashMove == Const.Null)))) And (Search_DetectExtension.Move == Search_DetectExtension.HashMove)))
+        If (((PlyExtension[Ply] == 0) And ((Ply > 1) And ((Ply - 1) < (2 * Glob.Search.IterationIdx)))) And (((Not ((SingularState[Ply] == 1))) And (Not ((Search_DetectExtension.HashMove == Const.Null)))) And (Search_DetectExtension.Move == Search_DetectExtension.HashMove)))
         {
             Call //("Hash move extension at depth < 8: lower-bound hash move, static score at least 12 below alpha: + 1 ply; + 2 in a non-PV node for a quiet hash move stored at depth - 3 or more with the static score at least 22 below alpha");
             Search_DetectExtension.Eval = StaticEval[Ply];
@@ -13039,7 +13118,8 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
     Search_Futility.Source = SourcePieces[Search_Futility.Ply];
     Search_Futility.Target = TargetPieces[Search_Futility.Ply];
     Search_Futility.Promotion = PromotionPieces[Search_Futility.Ply];
-    If (((Not (Quiescence)) And (SPSkipQuiets[Search_Futility.Ply] == 1)) And ((Search_Futility.Target == 0) And (Search_Futility.Promotion == 0)))
+    Search_Futility.PutsInCheck = (PutsInCheck[Search_Futility.Ply] + 0);
+    If ((((Not (Quiescence)) And (SPSkipQuiets[Search_Futility.Ply] == 1)) And ((Search_Futility.Target == 0) And (Search_Futility.Promotion == 0))) And (Search_Futility.PutsInCheck == 0))
     {
         Ret.Search_Futility.IsFutile = 1;
         Stop(this script);
@@ -13049,7 +13129,7 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
     Search_Futility.To = (Search_Futility.Move - (100 * Search_Futility.From));
     Search_Futility.IsScoreKnown = (((Not (((SearchEval[Search_Futility.Ply] + 0) == (Const.Null + 0)))) And (SearchEval[Search_Futility.Ply] > (0 - Const.AbsMinCheckmateEval))) + 0);
     Search_Futility.QuietHistory = Const.Null;
-    If (((Not (Quiescence)) And (Search_Futility.Ply > 1)) And ((Search_Futility.IsScoreKnown == 1) And (((Search_Futility.Target + 0) == 0) And ((Search_Futility.Promotion + 0) == 0))))
+    If ((((Not (Quiescence)) And (Search_Futility.Ply > 1)) And ((Search_Futility.IsScoreKnown == 1) And (((Search_Futility.Target + 0) == 0) And ((Search_Futility.Promotion + 0) == 0)))) And (Search_Futility.PutsInCheck == 0))
     {
         Call //("Late move pruning: more than (3 + d * d) / (2 - improving) + history * 985 / 8388608 legal moves tried, d = min(depth, 15); the remaining quiet moves are skipped too");
         Call GetImproving(Search_Futility.Ply);
@@ -13081,7 +13161,7 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
             }
         }
     }
-    If ((((CheckedState[Search_Futility.Ply] + 0) == 0) And ((PutsInCheck[Search_Futility.Ply] + 0) == 0)) And ((Search_Futility.Promotion + 0) == 0))
+    If ((((CheckedState[Search_Futility.Ply] + 0) == 0) And (Search_Futility.PutsInCheck == 0)) And ((Search_Futility.Promotion + 0) == 0))
     {
         Call //("Futility pruning: static score (quiescence: stand-pat score) + margin not above alpha; in quiescence only for a capture that also fails SEE >= 1");
         Search_Futility.FutilityMargin = Const.Null;
@@ -13587,6 +13667,10 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
         Call Evaluate((Search_Main.Ply - 1))((1 == 1));
         Call AdjustEvalScore(Search_Main.Ply)(Ret.Evaluate.Score);
         List.ReplaceItem(SearchEval, Search_Main.Ply, StaticEval[Search_Main.Ply]);
+        If (CheckedState[Search_Main.Ply] == 1)
+        {
+            List.ReplaceItem(SearchEval, Search_Main.Ply, 0);
+        }
         Stop(this script);
     }
     If ((CheckedState[Search_Main.Ply] + 0) == 0)
@@ -13774,7 +13858,7 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
         Call //("Singular extension: all moves but the hash move searched at half depth below SingularBeta; all fail low: extend the hash move 1 to 3 plies; one reaches the node's beta: multi-cut; else negative extension");
         If (((Search_Main.Ply > 1) And ((Search_Main.ExcludedMove + 0) == (Const.Null + 0))) And (((SingularState[Search_Main.Ply] + 0) == 0) And ((SPDepth[Search_Main.Ply] > (5 + IsTTPv[Search_Main.Ply])) And (Not ((NodeTTMove[Search_Main.Ply] == Const.Null))))))
         {
-            If ((NodeTTHit[Search_Main.Ply] == 1) And ((Not ((NodeTTScore[Search_Main.Ply] == Const.Null))) And (Not ((NodeTTHorizon[Search_Main.Ply] == Const.Null)))))
+            If (((Search_Main.Ply - 1) < (2 * Glob.Search.IterationIdx)) And ((NodeTTHit[Search_Main.Ply] == 1) And ((Not ((NodeTTScore[Search_Main.Ply] == Const.Null))) And (Not ((NodeTTHorizon[Search_Main.Ply] == Const.Null))))))
             {
                 If ((abs(NodeTTScore[Search_Main.Ply]) < 40000) And (((NodeTTType[Search_Main.Ply] == Const.TTType.LowBound) Or (NodeTTType[Search_Main.Ply] == Const.TTType.Exact)) And (Not ((NodeTTHorizon[Search_Main.Ply] < (SPDepth[Search_Main.Ply] - 5))))))
                 {
@@ -14928,7 +15012,6 @@ Define SEE(string MovePly)(bool WithPinFilter)(string Threshold) (warp=true)
         SEE.StepCount = 1;
         List.ReplaceItem(SEE.StepFrom, 1, 0);
         List.ReplaceItem(SEE.StepPiece, 1, (Board[SEE.TargetIdx] + 0));
-        List.ReplaceItem(SEE.StepVictim, 1, 0);
         Repeat Until (SEE.IsDone == 1)
         {
             SEE.OnTarget = abs(Board[SEE.TargetIdx]);
@@ -15021,9 +15104,11 @@ Define SEE(string MovePly)(bool WithPinFilter)(string Threshold) (warp=true)
                         SEE.Disc.Origin += 1;
                     }
                 }
-                SEE.SourceIdx = 1;
-                Repeat (64)
+                SEE.ListIdx = ((SEE.TargetIdx - 1) * 40);
+                Repeat (KingCheckSquaresCount[SEE.TargetIdx])
                 {
+                    SEE.ListIdx += 1;
+                    SEE.SourceIdx = (KingCheckSquares[SEE.ListIdx] + 0);
                     SEE.SourcePiece = floor(Board[(SEE.SourceIdx + 0)]);
                     If ((SEE.SourcePiece * SEE.SideSign) > 0)
                     {
@@ -15114,7 +15199,6 @@ Define SEE(string MovePly)(bool WithPinFilter)(string Threshold) (warp=true)
                             }
                         }
                     }
-                    SEE.SourceIdx += 1;
                 }
                 If (SEE.BestCount == 0)
                 {
@@ -15175,7 +15259,6 @@ Define SEE(string MovePly)(bool WithPinFilter)(string Threshold) (warp=true)
                     SEE.StepCount += 1;
                     List.ReplaceItem(SEE.StepFrom, SEE.StepCount, SEE.SourceIdx);
                     List.ReplaceItem(SEE.StepPiece, SEE.StepCount, SEE.SourcePiece);
-                    List.ReplaceItem(SEE.StepVictim, SEE.StepCount, (Board[SEE.TargetIdx] + 0));
                     List.ReplaceItem(Board, SEE.TargetIdx, SEE.SourcePiece);
                     List.ReplaceItem(Board, SEE.SourceIdx, 0);
                     If ((SEE.SourcePiece + 0) == (GoK_BlackKing + 0))
@@ -15211,15 +15294,18 @@ Define SEE(string MovePly)(bool WithPinFilter)(string Threshold) (warp=true)
         {
             SEE.UndoFrom = SEE.StepFrom[SEE.StepCount];
             SEE.UndoPiece = SEE.StepPiece[SEE.StepCount];
-            SEE.UndoVictim = SEE.StepVictim[SEE.StepCount];
-            SEE.GainIfCapture = ((abs(SEE.UndoVictim) + (SEE.PromoGain * (((abs(SEE.UndoPiece) + 0) == (GoK_BlackPawn + 0)) + ((abs(SEE.StepPiece[(SEE.StepCount - 1)]) + 0) == (GoK_BlackPawn + 0))))) - SEE.RunningGain);
-            If (SEE.GainIfCapture > 0)
+            SEE.UndoVictim = SEE.StepPiece[(SEE.StepCount - 1)];
+            If (SEE.Full == 1)
             {
-                SEE.RunningGain = SEE.GainIfCapture;
-            }
-            Else
-            {
-                SEE.RunningGain = 0;
+                SEE.GainIfCapture = ((abs(SEE.UndoVictim) + (SEE.PromoGain * (((abs(SEE.UndoPiece) + 0) == (GoK_BlackPawn + 0)) + ((abs(SEE.UndoVictim) + 0) == (GoK_BlackPawn + 0))))) - SEE.RunningGain);
+                If (SEE.GainIfCapture > 0)
+                {
+                    SEE.RunningGain = SEE.GainIfCapture;
+                }
+                Else
+                {
+                    SEE.RunningGain = 0;
+                }
             }
             List.ReplaceItem(Board, SEE.UndoFrom, SEE.UndoPiece);
             List.ReplaceItem(Board, SEE.TargetIdx, SEE.UndoVictim);
@@ -15352,7 +15438,6 @@ Define StoreAttackInfo(string Ply) (warp=true)
         Repeat (64)
         {
             List.ReplaceItem(PersistedBoardAttackedSnapshot, StoreAttackInfo.SnapshotIdx, BoardAttackedByOwn[StoreAttackInfo.SqIdx]);
-            List.ReplaceItem(PersistedBoardAttackerSnapshot, StoreAttackInfo.SnapshotIdx, BoardAttackedByOwnPiece[StoreAttackInfo.SqIdx]);
             StoreAttackInfo.SqIdx += 1;
             StoreAttackInfo.SnapshotIdx += 1;
         }
@@ -15363,7 +15448,6 @@ Define StoreAttackInfo(string Ply) (warp=true)
         Repeat (64)
         {
             List.ReplaceItem(PersistedBoardAttackedSnapshot, StoreAttackInfo.SnapshotIdx, BoardAttackedByOpp[StoreAttackInfo.SqIdx]);
-            List.ReplaceItem(PersistedBoardAttackerSnapshot, StoreAttackInfo.SnapshotIdx, BoardAttackedByOppPiece[StoreAttackInfo.SqIdx]);
             StoreAttackInfo.SqIdx += 1;
             StoreAttackInfo.SnapshotIdx += 1;
         }
@@ -16076,10 +16160,6 @@ Define UpdateMoveHashPosEval(string Piece)(string SourceIdx)(string TargetIdx) (
     {
         Glob.Board.MajorHash = (Glob.Board.MajorHash - Ret.GetPiecePosHash.Hash);
     }
-    If ((UpdateMoveHashPosEval.PieceType == GoK_BlackPawn) Or (UpdateMoveHashPosEval.PieceType == GoK_BlackKing))
-    {
-        Glob.Board.KPHash = (Glob.Board.KPHash - Ret.GetPiecePosHash.Hash);
-    }
     Call GetPiecePosHash(Piece)(TargetIdx);
     Glob.Board.CurrentHash = (Glob.Board.CurrentHash + Ret.GetPiecePosHash.Hash);
     If (Not ((UpdateMoveHashPosEval.PieceType == GoK_BlackPawn)))
@@ -16096,10 +16176,6 @@ Define UpdateMoveHashPosEval(string Piece)(string SourceIdx)(string TargetIdx) (
     If ((UpdateMoveHashPosEval.PieceType == GoK_BlackRook) Or (UpdateMoveHashPosEval.PieceType == GoK_BlackQueen))
     {
         Glob.Board.MajorHash = (Glob.Board.MajorHash + Ret.GetPiecePosHash.Hash);
-    }
-    If ((UpdateMoveHashPosEval.PieceType == GoK_BlackPawn) Or (UpdateMoveHashPosEval.PieceType == GoK_BlackKing))
-    {
-        Glob.Board.KPHash = (Glob.Board.KPHash + Ret.GetPiecePosHash.Hash);
     }
 }
 
