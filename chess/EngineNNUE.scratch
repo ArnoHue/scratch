@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4187 (13.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4186 (13.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.NNUE.IsNetworkDecoded = 0;
@@ -13291,29 +13291,64 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
 
 Define Search_GetReduction(string Horizon)(string Ply)(bool Cutnode) (warp=true)
 {
-    Call //("Late move reduction in whole plies: (1/1024 base, cached per ply, + 1945 at a cut node) / 1024 truncated; reduced depth kept in 1 .. new depth, + 1 in a PV node, + 1 on a hash PV node when the 1/1024 value is below -886");
-    Search_GetReduction.Base = ReductionBase[Ply];
-    If (Search_GetReduction.Base == Const.Null)
-    {
-        Call Search_GetReduction1024(Horizon)(Ply);
-        Search_GetReduction.Base = Const.Null;
-        If (Ret.Search_GetReduction1024.IsApplicable == 1)
-        {
-            Search_GetReduction.Base = Ret.Search_GetReduction1024.Reduction;
-        }
-        List.ReplaceItem(ReductionBase, Ply, Search_GetReduction.Base);
-    }
     Ret.Search_GetReduction.Reduction = 0;
-    If (Not ((Search_GetReduction.Base == Const.Null)))
+    List.ReplaceItem(ReductionBase, Ply, Const.Null);
+    Search_GetReduction.MoveCount = PickedLegalMovesCount[Ply];
+    If ((Search_GetReduction.MoveCount > (1 + (Ply == 1))) And (Horizon > 2))
     {
-        Search_GetReduction.Reduction1024 = (Search_GetReduction.Base + (1945 * Cutnode));
+        Search_GetReduction.Move = AppliedMove[Ply];
+        Call GetImproving(Ply);
+        Search_GetReduction.IsImproving = Ret.GetImproving.IsImproving;
+        Search_GetReduction.StatScore = 0;
+        If ((TargetPieces[Ply] == 0) And (PromotionPieces[Ply] == 0))
+        {
+            Call GetStats(SourcePieces[Ply])(Search_GetReduction.Move)(Ply);
+            Search_GetReduction.StatScore = ((Ret.GetStats.MainScore * 1.848) + (((0.635 * (Ret.GetStats.Cont1Score * (Not ((Ret.GetStats.Cont1Score == -1))))) + (0.566 * Ret.GetStats.Cont2Score)) + (0.223 * Ret.GetStats.Cont4Score)));
+        }
+        Else
+        {
+            If (Not ((TargetPieces[Ply] == 0)))
+            {
+                Search_GetReduction.StatScore = (2.047 * HistoryCaptureScores[((((PieceIdxLookup[abs(SourcePieces[Ply])] - 1) * (6 * 64)) + (((PieceIdxLookup[abs(TargetPieces[Ply])] - 1) * 64) + floor((Search_GetReduction.Move - (100 * floor((Search_GetReduction.Move / 100))))))) + ((6 * (6 * 64)) * (SourcePieces[Ply] < 0)))]);
+            }
+        }
+        Search_GetReduction.IsHashTactical = 0;
+        If (Not ((NodeTTMove[Ply] == Const.Null)))
+        {
+            Search_GetReduction.HashMove = NodeTTMove[Ply];
+            Search_GetReduction.HashTo = floor((Search_GetReduction.HashMove - (100 * floor((Search_GetReduction.HashMove / 100)))));
+            If ((floor((Search_GetReduction.HashMove / 100)) > 0) And ((Not ((Search_GetReduction.HashMove == floor(Search_GetReduction.HashMove)))) Or ((Not ((Board[Search_GetReduction.HashTo] == 0))) And (Not ((Search_GetReduction.HashTo == (Search_GetReduction.Move - (100 * floor((Search_GetReduction.Move / 100))))))))))
+            {
+                Search_GetReduction.IsHashTactical = 1;
+            }
+        }
+        Search_GetReduction.Reduction1024 = (1240 + ((393.8 * ln(Horizon)) * ln(Search_GetReduction.MoveCount)));
+        Search_GetReduction.Reduction1024 = ((Search_GetReduction.Reduction1024 + (987 * (IsPvNode[Ply] == 0))) + (613 * (Search_GetReduction.IsImproving == 0)));
+        If (IsTTPv[Ply] == 1)
+        {
+            Search_GetReduction.Reduction1024 = (Search_GetReduction.Reduction1024 - 1289);
+            If ((NodeTTHit[Ply] == 1) And (Not ((NodeTTScore[Ply] == Const.Null))))
+            {
+                Search_GetReduction.Reduction1024 = (Search_GetReduction.Reduction1024 + (1136 * (Not ((NodeTTScore[Ply] > Alphas[Ply])))));
+            }
+        }
+        Search_GetReduction.Reduction1024 = ((Search_GetReduction.Reduction1024 - (Search_GetReduction.StatScore / 16.618)) + (1601 * (SPCutnode[Ply] == 1)));
+        Search_GetReduction.Reduction1024 = (Search_GetReduction.Reduction1024 - (775 * ((Search_GetReduction.Move == KillerMoves[((Ply * 2) - 1)]) Or (Search_GetReduction.Move == KillerMoves[(Ply * 2)]))));
+        Search_GetReduction.Reduction1024 = (((Search_GetReduction.Reduction1024 + (999 * Search_GetReduction.IsHashTactical)) + (384 * SPAlphaRaises[Ply])) - floor(((SPComplexity[Ply] * 448) / 262144)));
+        Search_GetReduction.Reduction1024 = (Search_GetReduction.Reduction1024 - (1361 * (PutsInCheck[Ply] == 1)));
         Search_GetReduction.Ratio = (Search_GetReduction.Reduction1024 / 1024);
-        Search_GetReduction.Plies = (((Search_GetReduction.Ratio > 0) - (Search_GetReduction.Ratio < 0)) * floor(abs(Search_GetReduction.Ratio)));
+        Search_GetReduction.Plies = ((((Search_GetReduction.Ratio > 0) - (Search_GetReduction.Ratio < 0)) * floor(abs(Search_GetReduction.Ratio))) - 1);
         Search_GetReduction.NewDepth = ((Horizon + PlyExtension[Ply]) - 1);
-        Search_GetReduction.ReducedDepth = (Search_GetReduction.NewDepth - Search_GetReduction.Plies);
-        Search_GetReduction.ReducedDepth = (((Search_GetReduction.ReducedDepth + 1) + abs((Search_GetReduction.ReducedDepth - 1))) / 2);
-        Search_GetReduction.ReducedDepth = (((Search_GetReduction.ReducedDepth + Search_GetReduction.NewDepth) - abs((Search_GetReduction.ReducedDepth - Search_GetReduction.NewDepth))) / 2);
-        Ret.Search_GetReduction.Reduction = (Search_GetReduction.NewDepth - ((Search_GetReduction.ReducedDepth + (IsPvNode[Ply] == 1)) + ((IsTTPv[Ply] == 1) And (Search_GetReduction.Reduction1024 < -886))));
+        If (Search_GetReduction.Plies > Search_GetReduction.NewDepth)
+        {
+            Search_GetReduction.Plies = Search_GetReduction.NewDepth;
+        }
+        If (Search_GetReduction.Plies < -2)
+        {
+            Search_GetReduction.Plies = -2;
+        }
+        Ret.Search_GetReduction.Reduction = Search_GetReduction.Plies;
+        List.ReplaceItem(ReductionBase, Ply, Search_GetReduction.Plies);
     }
 }
 
