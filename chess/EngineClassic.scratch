@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4191 (14.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4202 (14.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -16,8 +16,8 @@ WhenGreenFlagClicked()
     {
         Glob.Config.IsScratch3 = 1;
     }
-    Call //("The opening book is built once per program start (InitBoardPhase2), not on every restart");
-    Glob.Book.IsBuilt = 0;
+    Call //("The engine is initialized once per program start (InitEngine), not on every restart (InitGame)");
+    Glob.Config.IsEngineInitialized = 0;
     Call OnRestart;
 }
 
@@ -107,7 +107,7 @@ WhenKeyPressed(r)
 
 WhenKeyPressed(t)
 {
-    If (Glob.Game.IsStarted == 0)
+    If ((Glob.Game.IsStarted == 0) Or (Glob.Game.IsExecutionRunning == 1))
     {
         Stop(this script);
     }
@@ -115,6 +115,7 @@ WhenKeyPressed(t)
     {
         Stop(this script);
     }
+    Call EnterExecution;
     Event.BroadcastAndWait("GoK_AskTime");
     Glob.UI.TimeKey.Answer = Sensing.Answer();
     If (Operator.LetterOf(Glob.UI.TimeKey.Answer, 1) == "d")
@@ -263,11 +264,12 @@ WhenKeyPressed(t)
             }
         }
     }
+    Call ExitExecution;
 }
 
 WhenKeyPressed(e)
 {
-    If (Glob.Game.IsStarted == 0)
+    If ((Glob.Game.IsStarted == 0) Or (Glob.Game.IsExecutionRunning == 1))
     {
         Stop(this script);
     }
@@ -277,10 +279,11 @@ WhenKeyPressed(e)
 
 WhenKeyPressed(u)
 {
-    If (Glob.Game.IsStarted == 0)
+    If ((Glob.Game.IsStarted == 0) Or (Glob.Game.IsExecutionRunning == 1))
     {
         Stop(this script);
     }
+    Call EnterExecution;
     List.DeleteAll(Logfile);
     Sensing.Ask("Perft depth? (1 - 4, blank to skip)");
     TST.Ask.PerftPly = Sensing.Answer();
@@ -289,14 +292,13 @@ WhenKeyPressed(u)
     Sensing.Ask("Think time per test, in seconds?");
     TST.Ask.ThinkTime = Sensing.Answer();
     List.Show(Logfile);
-    Call EnterExecution;
-    Call InitBoard;
-    Call InitBoardPhase2;
+    Call InitEngine;
+    Call InitGame;
     Call ExecuteInit;
     Call TestPerft(TST.Ask.PerftPly);
     Call TestSuite(TST.Ask.PositionCount)(TST.Ask.ThinkTime);
-    Call InitBoard;
-    Call InitBoardPhase2;
+    Call InitEngine;
+    Call InitGame;
     Call ExecuteInit;
     Call DrawBoardAndWait;
     Call ExitExecution;
@@ -319,8 +321,8 @@ WhenBroadcastReceived($gok_classic)
     {
         Call AddBoardToHistory(0);
     }
-    Call IsOppKingCheckMate;
-    If (Ret.IsOppKingCheckMate.IsCheckMate == 1)
+    Call IsOwnKingCheckMate;
+    If (Ret.IsOwnKingCheckMate.IsCheckMate == 1)
     {
         If (_dci turn == 1)
         {
@@ -430,6 +432,7 @@ WhenBroadcastReceived($gok_classic)
     Call AddMoveToList((DCI.Move + 0))(1)(0);
     List.ReplaceItem(MovesIdx, 1, 1);
     Call ApplyMove(1);
+    List.Add(GameMoves, floor(DCI.Move));
     Call AddBoardToHistory(1);
     List.ReplaceItem(BoardHistoryMetaState, List.Length(BoardHistoryMetaState), CastlingState[1]);
     Call RevertMove(1);
@@ -530,11 +533,8 @@ WhenBroadcastReceived($gok_classic draw?)
     Glob.Config.IsDCI = 1;
     Call $gok_prepare;
     Call CreateCurrentBoardHash;
-    If ((List.Length(BoardHistoryHash) == 1) And (Glob.Board.CurrentHash == BoardHistoryHash[1]))
-    {
-        List.ReplaceItem(BoardHistoryWasEngineMove, 1, (0 + 0));
-    }
-    Else
+    DCI.SavedHistoryCount = List.Length(BoardHistoryHash);
+    If (Not (((List.Length(BoardHistoryHash) == 1) And (Glob.Board.CurrentHash == BoardHistoryHash[1]))))
     {
         Call AddBoardToHistory(0);
     }
@@ -557,10 +557,13 @@ WhenBroadcastReceived($gok_classic draw?)
     {
         Call SearchWrp.DCISlice;
     }
-    List.DeleteItem(BoardHistory, List.Length(BoardHistory));
-    List.DeleteItem(BoardHistoryHash, List.Length(BoardHistoryHash));
-    List.DeleteItem(BoardHistoryMetaState, List.Length(BoardHistoryMetaState));
-    List.DeleteItem(BoardHistoryWasEngineMove, List.Length(BoardHistoryWasEngineMove));
+    If (List.Length(BoardHistoryHash) > DCI.SavedHistoryCount)
+    {
+        List.DeleteItem(BoardHistory, List.Length(BoardHistory));
+        List.DeleteItem(BoardHistoryHash, List.Length(BoardHistoryHash));
+        List.DeleteItem(BoardHistoryMetaState, List.Length(BoardHistoryMetaState));
+        List.DeleteItem(BoardHistoryWasEngineMove, List.Length(BoardHistoryWasEngineMove));
+    }
     Glob.Clock.CurrentTime = DCI.SavedClockTime;
     Glob.Clock.MoveCount = DCI.SavedClockMoveCount;
     Glob.SearchWrp.PrevMoveEval = DCI.SavedPrevMoveEval;
@@ -593,6 +596,7 @@ WhenBroadcastReceived(advisor)
 {
     If (Glob.Game.IsExecutionRunning == 0)
     {
+        Call EnterExecution;
         If (Glob.Config.IsAdvisorEnabled == 1)
         {
             Glob.Config.IsAdvisorEnabled = 0;
@@ -606,6 +610,7 @@ WhenBroadcastReceived(advisor)
                 Event.BroadcastAndWait("fromsquareselected");
             }
         }
+        Call ExitExecution;
     }
 }
 
@@ -619,8 +624,8 @@ WhenBroadcastReceived(dci new game)
     List.DeleteAll(BoardHistoryWasEngineMove);
     List.DeleteAll(GameMovesAN);
     List.DeleteAll(GameMoves);
-    Call InitBoard;
-    Call InitBoardPhase2;
+    Call InitEngine;
+    Call InitGame;
     Glob.Clock.CurrentTime = Const.Null;
     Glob.Clock.MoveCount = 0;
     Glob.Config.IsTimeModelLogged = 0;
@@ -638,6 +643,7 @@ WhenBroadcastReceived(export)
 {
     If (Glob.Game.IsExecutionRunning == 0)
     {
+        Call EnterExecution;
         Call ExportBoardFEN(0);
         Glob.UI.Export.FENLichess = Ret.ExportBoardFEN.FENLichess;
         Glob.UI.Export.FEN = Ret.ExportBoardFEN.FEN;
@@ -660,6 +666,7 @@ WhenBroadcastReceived(export)
         {
             Call SayAsync("You can copy FEN data, lichess.org URL or PGN data to your clipboard via Ctrl-C. Select data by triple-click.")(5);
         }
+        Call ExitExecution;
     }
 }
 
@@ -713,18 +720,22 @@ WhenBroadcastReceived(import)
 {
     If (Glob.Game.IsExecutionRunning == 0)
     {
+        Call EnterExecution;
         Sensing.Ask("Board data import. Please paste FEN data from your clipboard into the text field by pressing Ctrl-V.");
         If (Variable.Length(Sensing.Answer()) > 0)
         {
             Call ImportBoard(Sensing.Answer());
         }
+        Call ExitExecution;
     }
 }
 
 WhenBroadcastReceived(levelchanged)
 {
+    Call EnterExecution;
     Glob.Config.Level = GoK_Level;
     Call DrawBoardAndWait;
+    Call ExitExecution;
 }
 
 WhenBroadcastReceived(sayasyncmsg)
@@ -824,17 +835,16 @@ WhenBroadcastReceived(startgame)
     Glob.Game.IsExecutionRunning = 0;
     Glob.Game.IsPlayerBlack = GoK_IsPlayerBlack;
     Call EnterExecution;
-    Call InitBoard;
-    Call DrawBoardAndWait;
     Looks.Show();
     Looks.Say("Initializing engine, please wait...");
     Control.Wait(0.1);
-    Call InitBoardPhase2;
-    Call ExitExecution;
-    Call ExecuteInit;
+    Call InitEngine;
+    Call InitGame;
+    Call DrawBoardAndWait;
     Looks.Say("");
-    Looks.Show();
+    Call ExecuteInit;
     Glob.Game.IsStarted = 1;
+    Call ExitExecution;
 }
 
 WhenBroadcastReceived(triggerrestart)
@@ -888,11 +898,11 @@ Define $gok_prepare (warp=true)
             $gok_prepare.SavedClockTime = Glob.Clock.CurrentTime;
             $gok_prepare.SavedClockMoveCount = Glob.Clock.MoveCount;
             $gok_prepare.SavedTimeModelLogged = Glob.Config.IsTimeModelLogged;
-            Call InitBoard;
+            Call InitEngine;
+            Call InitGame;
             Glob.Clock.CurrentTime = $gok_prepare.SavedClockTime;
             Glob.Clock.MoveCount = $gok_prepare.SavedClockMoveCount;
             Glob.Config.IsTimeModelLogged = $gok_prepare.SavedTimeModelLogged;
-            Call InitBoardPhase2;
             Call ​​warn​​("$gok_reinit");
         }
     }
@@ -1218,7 +1228,9 @@ Define AddBoardToHistory(string WasEngineMove) (warp=true)
     Call GetBoardString;
     List.Add(BoardHistory, Ret.GetBoardString.BoardString);
     Call CreateCurrentBoardHash;
-    List.Add(BoardHistoryHash, Glob.Board.CurrentHash);
+    Call SetInitialEP(1);
+    Call IsEnPassantLegal;
+    List.Add(BoardHistoryHash, (Glob.Board.CurrentHash + (Ret.IsEnPassantLegal.IsLegal / 2)));
     Call //("A side that castled, moved its king or moved both rooks can no longer castle: all four of its flags are set");
     If ((Glob.Board.HasOwnCastled == 1) Or ((Glob.Board.HasOwnKingMoved == 1) Or ((Glob.Board.HasOwnRookKSMoved == 1) And (Glob.Board.HasOwnRookQSMoved == 1))))
     {
@@ -2019,7 +2031,7 @@ Define ApplyMove(num Ply) (warp=true)
         List.ReplaceItem(PlyContKey, ApplyMove.Ply, ((((PieceIdxLookup[GoK_OwnKing] - 1) * 64) + ApplyMove.Move) * 389));
         List.ReplaceItem(TargetPieces, ApplyMove.Ply, 0);
         List.ReplaceItem(PromotionPieces, ApplyMove.Ply, 0);
-        List.Add(BoardHistoryFiftyMoves, BoardHistoryFiftyMoves[List.Length(BoardHistoryFiftyMoves)]);
+        List.Add(BoardHistoryFiftyMoves, (BoardHistoryFiftyMoves[List.Length(BoardHistoryFiftyMoves)] + (Not ((ApplyMove.Move == 0)))));
         ApplyMove.CastlingSign = 0;
         If (ApplyMove.Move == GoK_OppKingsideCastling)
         {
@@ -2998,13 +3010,7 @@ Define CreateCurrentBoardHash (warp=true)
 Define DrawBoardAndWait (warp=false)
 {
     Call StoreExternalBoard;
-    List.DeleteAll(GoK_ScreenBoard);
-    DrawBoardAndWait.SqIdx = 1;
-    Repeat (64)
-    {
-        List.Add(GoK_ScreenBoard, Board[GoK_ScreenIdx[DrawBoardAndWait.SqIdx]]);
-        DrawBoardAndWait.SqIdx += 1;
-    }
+    Call StoreScreenBoard;
     If (Glob.Config.IsDCI == 0)
     {
         GoK_ProgressValue = 0;
@@ -7428,7 +7434,7 @@ Define ExecuteEngineMoveImpl (warp=false)
             Else
             {
                 Call IsDrawByStalemate(2);
-                If (Ret.IsDrawByStalemate.IsDraw == 1)
+                If ((Ret.IsDrawByStalemate.IsDraw == 1) Or (BoardHistoryFiftyMoves[List.Length(BoardHistoryFiftyMoves)] > 99))
                 {
                     Looks.Say("Draw!");
                     Event.Broadcast("SoundDraw");
@@ -7450,8 +7456,6 @@ Define ExecuteEngineMoveImpl (warp=false)
 
 Define ExecuteInit (warp=false)
 {
-    Glob.Game.ExecutionPly = 0;
-    Glob.Game.IsExecutionRunning = 0;
     If (Glob.Game.IsPlayerBlack == 1)
     {
         Call ExecuteEngineMove;
@@ -7546,17 +7550,6 @@ Define ExecuteUserMoveImpl(string UserMoveParam) (warp=false)
     Call ClearMoveList(2);
     Call AddMoveToList((Glob.Game.UserMove + 0))(2)(0);
     List.ReplaceItem(MovesIdx, 2, 1);
-    If ((Not ((floor((Glob.Game.UserMove / 100)) == 0))) And (Board[floor((Glob.Game.UserMove % 100))] == GoK_OwnRook))
-    {
-        If (floor((Glob.Game.UserMove % 100)) == 1)
-        {
-            Glob.Board.HasOwnRookQSMoved = 1;
-        }
-        If (floor((Glob.Game.UserMove % 100)) == 8)
-        {
-            Glob.Board.HasOwnRookKSMoved = 1;
-        }
-    }
     Call ApplyMove(2);
     Call DrawBoardAndWait;
     Call CalcBoardAttackedByMove(1);
@@ -7568,6 +7561,17 @@ Define ExecuteUserMoveImpl(string UserMoveParam) (warp=false)
         Call SayAsync("Invalid move - Check!")(2);
         Event.Broadcast("SoundInvalidMoveCheck");
         Stop(this script);
+    }
+    If (TargetPieces[2] == GoK_OwnRook)
+    {
+        If (floor((Glob.Game.UserMove % 100)) == 1)
+        {
+            Glob.Board.HasOwnRookQSMoved = 1;
+        }
+        If (floor((Glob.Game.UserMove % 100)) == 8)
+        {
+            Glob.Board.HasOwnRookKSMoved = 1;
+        }
     }
     List.Add(GameMovesAN, ExecuteUserMoveImpl.Notation);
     List.Add(GameMoves, floor(Glob.Game.UserMove));
@@ -7607,7 +7611,7 @@ Define ExecuteUserMoveImpl(string UserMoveParam) (warp=false)
     Else
     {
         Call IsDrawByStalemate(1);
-        If (Ret.IsDrawByStalemate.IsDraw == 1)
+        If ((Ret.IsDrawByStalemate.IsDraw == 1) Or (BoardHistoryFiftyMoves[List.Length(BoardHistoryFiftyMoves)] > 99))
         {
             Looks.Say("Draw!");
             Event.Broadcast("SoundDraw");
@@ -7778,9 +7782,18 @@ Define ExportMovesPGN (warp=true)
     Ret.ExportMovesPGN.PGN = "";
     Repeat (List.Length(GameMovesAN))
     {
-        If ((ExportMovesPGN.GameMovesANIdx % 2) == 1)
+        ExportMovesPGN.PlyOffset = (((ExportMovesPGN.GameMovesANIdx - 1) - Glob.Game.FenPlyBase) + Glob.Game.FenBlackToMove);
+        ExportMovesPGN.MoveNumber = (Glob.Game.FenFullMove + floor((ExportMovesPGN.PlyOffset / 2)));
+        If ((ExportMovesPGN.PlyOffset % 2) == 0)
         {
-            Ret.ExportMovesPGN.PGN = Operator.Join(Ret.ExportMovesPGN.PGN, Operator.Join((((ExportMovesPGN.GameMovesANIdx - 1) / 2) + 1), ". "));
+            Ret.ExportMovesPGN.PGN = Operator.Join(Ret.ExportMovesPGN.PGN, Operator.Join(ExportMovesPGN.MoveNumber, ". "));
+        }
+        Else
+        {
+            If (ExportMovesPGN.GameMovesANIdx == 1)
+            {
+                Ret.ExportMovesPGN.PGN = Operator.Join(Ret.ExportMovesPGN.PGN, Operator.Join(ExportMovesPGN.MoveNumber, "... "));
+            }
         }
         Ret.ExportMovesPGN.PGN = Operator.Join(Ret.ExportMovesPGN.PGN, Operator.Join(GameMovesAN[ExportMovesPGN.GameMovesANIdx], " "));
         ExportMovesPGN.GameMovesANIdx += 1;
@@ -8552,21 +8565,33 @@ Define GetNormalizedMove(string Move) (warp=true)
 
 Define GetOpeningMoves (warp=true)
 {
-    Call ResetSearchState;
     List.DeleteItem(OpeningMovesRes, all);
-    Call GenerateMovesPublic(1);
     Call CreateCurrentBoardHash;
     GetOpeningMoves.MapIdx = NumBookMapSegments[(1 + (2 * Glob.Game.IsPlayerBlack))];
     Repeat (NumBookMapSegments[(2 + (2 * Glob.Game.IsPlayerBlack))])
     {
         If (OpeningMovesMapHash[GetOpeningMoves.MapIdx] == Glob.Board.CurrentHash)
         {
-            If List.ContainsItem(Moves1, OpeningMovesMapMove[GetOpeningMoves.MapIdx])
-            {
-                List.Add(OpeningMovesRes, OpeningMovesMapMove[GetOpeningMoves.MapIdx]);
-            }
+            List.Add(OpeningMovesRes, OpeningMovesMapMove[GetOpeningMoves.MapIdx]);
         }
         GetOpeningMoves.MapIdx += 1;
+    }
+    If (List.Length(OpeningMovesRes) > 0)
+    {
+        Call ResetSearchState;
+        Call GenerateMovesPublic(1);
+        GetOpeningMoves.ResIdx = 1;
+        Repeat (List.Length(OpeningMovesRes))
+        {
+            If List.ContainsItem(Moves1, OpeningMovesRes[GetOpeningMoves.ResIdx])
+            {
+                GetOpeningMoves.ResIdx += 1;
+            }
+            Else
+            {
+                List.DeleteItem(OpeningMovesRes, GetOpeningMoves.ResIdx);
+            }
+        }
     }
 }
 
@@ -8867,7 +8892,7 @@ Define GetRepetitionCount (warp=true)
     Ret.GetRepetitionCount.Count = 1;
     Repeat Until (GetRepetitionCount.BoardHistoryIdx < 1)
     {
-        If ((BoardHistory[GetRepetitionCount.BoardHistoryIdx] == GetRepetitionCount.Position) And (BoardHistoryMetaState[GetRepetitionCount.BoardHistoryIdx] == GetRepetitionCount.MetaState))
+        If ((BoardHistoryHash[GetRepetitionCount.BoardHistoryIdx] == BoardHistoryHash[List.Length(BoardHistoryHash)]) And ((BoardHistory[GetRepetitionCount.BoardHistoryIdx] == GetRepetitionCount.Position) And (BoardHistoryMetaState[GetRepetitionCount.BoardHistoryIdx] == GetRepetitionCount.MetaState)))
         {
             Ret.GetRepetitionCount.Count += 1;
         }
@@ -9189,7 +9214,7 @@ Define ImportBoard(string ImpBoard) (warp=false)
     ImportBoard.FEN = Ret.ExportBoardFEN.FEN;
     Call ImportBoardFEN(ImpBoard);
     Call CalcBoardStats;
-    If ((Glob.Board.OwnKingIdx == Const.Null) Or (Glob.Board.OppKingIdx == Const.Null))
+    If ((Ret.ImportBoardFEN.IsValid == 0) Or ((Glob.Board.OwnKingIdx == Const.Null) Or (Glob.Board.OppKingIdx == Const.Null)))
     {
         Call SayAsync("Invalid FEN data")(5);
         Call ImportBoardFEN(ImportBoard.FEN);
@@ -9214,6 +9239,7 @@ Define ImportBoard(string ImpBoard) (warp=false)
         GoK_IsGameSuspended = 0;
         Call CalcAttacked(1);
         Call CalcAttacked(2);
+        Call IsDrawByMaterial;
         If (((Ret.ImportFEN.IsWhiteToMove == 0) And (Glob.Game.IsPlayerBlack == 0)) Or ((Ret.ImportFEN.IsWhiteToMove == 1) And (Glob.Game.IsPlayerBlack == 1)))
         {
             Call IsOwnKingCheckMate;
@@ -9225,7 +9251,7 @@ Define ImportBoard(string ImpBoard) (warp=false)
             Else
             {
                 Call IsDrawByStalemate(1);
-                If (Ret.IsDrawByStalemate.IsDraw == 1)
+                If (((Ret.IsDrawByStalemate.IsDraw == 1) Or (Ret.IsDrawByMaterial.IsDraw == 1)) Or (BoardHistoryFiftyMoves[List.Length(BoardHistoryFiftyMoves)] > 99))
                 {
                     Call SayAsync("Draw!")(5);
                     GoK_IsGameSuspended = 1;
@@ -9249,7 +9275,7 @@ Define ImportBoard(string ImpBoard) (warp=false)
                 Else
                 {
                     Call IsDrawByStalemate(2);
-                    If (Ret.IsDrawByStalemate.IsDraw == 1)
+                    If (((Ret.IsDrawByStalemate.IsDraw == 1) Or (Ret.IsDrawByMaterial.IsDraw == 1)) Or (BoardHistoryFiftyMoves[List.Length(BoardHistoryFiftyMoves)] > 99))
                     {
                         Call SayAsync("Draw!")(5);
                         GoK_IsGameSuspended = 1;
@@ -9269,6 +9295,8 @@ Define ImportBoardFEN(string ImpBoard) (warp=false)
         List.Add(GoK_Board, 0);
     }
     ImportBoardFEN.SqIdx = 1;
+    ImportBoardFEN.RankEnd = 8;
+    Ret.ImportBoardFEN.IsValid = 1;
     Ret.ImportBoardFEN.CharIdx = 1;
     Repeat Until (((ImportBoardFEN.SqIdx > 64) Or (ImportBoardFEN.SqIdx < 1)) Or (Ret.ImportBoardFEN.CharIdx > Variable.Length(ImpBoard)))
     {
@@ -9300,6 +9328,10 @@ Define ImportBoardFEN(string ImpBoard) (warp=false)
             {
                 ImportBoardFEN.Piece = GoK_OwnKing;
             }
+            If (ImportBoardFEN.Piece == 0)
+            {
+                Ret.ImportBoardFEN.IsValid = 0;
+            }
             Call IsLowerCase(ImportBoardFEN.Char);
             If (Ret.IsLowerCase.IsLower == 0)
             {
@@ -9310,7 +9342,7 @@ Define ImportBoardFEN(string ImpBoard) (warp=false)
         }
         Else
         {
-            If Operator.Contains(0123456789, ImportBoardFEN.Char)
+            If Operator.Contains(12345678, ImportBoardFEN.Char)
             {
                 Repeat (ImportBoardFEN.Char)
                 {
@@ -9322,15 +9354,32 @@ Define ImportBoardFEN(string ImpBoard) (warp=false)
             {
                 If (ImportBoardFEN.Char == "/")
                 {
+                    If (Not ((ImportBoardFEN.SqIdx == (ImportBoardFEN.RankEnd + 1))))
+                    {
+                        Ret.ImportBoardFEN.IsValid = 0;
+                    }
+                    ImportBoardFEN.RankEnd += 8;
                     Repeat Until ((ImportBoardFEN.SqIdx % 8) == 1)
                     {
                         List.ReplaceItem(GoK_Board, ImportBoardFEN.SqIdx, 0);
                         ImportBoardFEN.SqIdx += 1;
                     }
                 }
+                Else
+                {
+                    Ret.ImportBoardFEN.IsValid = 0;
+                }
             }
         }
+        If (ImportBoardFEN.SqIdx > (ImportBoardFEN.RankEnd + 1))
+        {
+            Ret.ImportBoardFEN.IsValid = 0;
+        }
         Ret.ImportBoardFEN.CharIdx += 1;
+    }
+    If ((Not ((ImportBoardFEN.SqIdx == 65))) Or (Not (((Ret.ImportBoardFEN.CharIdx > Variable.Length(ImpBoard)) Or (Operator.LetterOf(ImpBoard, Ret.ImportBoardFEN.CharIdx) == " ")))))
+    {
+        Ret.ImportBoardFEN.IsValid = 0;
     }
     Call LoadInternalBoard;
 }
@@ -9597,673 +9646,6 @@ Define ImportFEN(string FenText) (warp=true)
         ImportFEN.HalfCount += 1;
         List.Add(BoardHistoryFiftyMoves, ImportFEN.HalfCount);
     }
-}
-
-Define InitBoard (warp=true)
-{
-    List.DeleteAll(EvalKing.AttackerSeen);
-    Repeat (64)
-    {
-        List.Add(EvalKing.AttackerSeen, 0);
-    }
-    List.DeleteAll(EvalKing.UnsafeSeen);
-    Repeat (64)
-    {
-        List.Add(EvalKing.UnsafeSeen, 0);
-    }
-    Call //("Stamp lists: indexed by move code * 10 + 1 (largest move code 6464)");
-    List.DeleteAll(CalcMovesStamp);
-    Repeat (64700)
-    {
-        List.Add(CalcMovesStamp, 0);
-    }
-    List.DeleteAll(SearchPly1EvalStamp);
-    Repeat (64700)
-    {
-        List.Add(SearchPly1EvalStamp, 0);
-    }
-    Glob.EvalKing.SideStamp = 0;
-    Glob.GenMoves.ListStamp = 0;
-    Glob.Search.Ply1EvalStamp = 0;
-    Call //("Material table: indexed by (material key mod 4093) + 1, 4093 being prime");
-    InitBoard.MaterialTableSize = 4093;
-    List.DeleteAll(EvalMT.Keys);
-    Repeat (InitBoard.MaterialTableSize)
-    {
-        List.Add(EvalMT.Keys, 0);
-    }
-    List.DeleteAll(EvalMT.OwnMg);
-    Repeat (InitBoard.MaterialTableSize)
-    {
-        List.Add(EvalMT.OwnMg, 0);
-    }
-    List.DeleteAll(EvalMT.OwnEg);
-    Repeat (InitBoard.MaterialTableSize)
-    {
-        List.Add(EvalMT.OwnEg, 0);
-    }
-    List.DeleteAll(EvalMT.OppMg);
-    Repeat (InitBoard.MaterialTableSize)
-    {
-        List.Add(EvalMT.OppMg, 0);
-    }
-    List.DeleteAll(EvalMT.OppEg);
-    Repeat (InitBoard.MaterialTableSize)
-    {
-        List.Add(EvalMT.OppEg, 0);
-    }
-    List.DeleteAll(ImbalanceFreeMaterial);
-    List.Add(ImbalanceFreeMaterial, 1000101);
-    List.Add(ImbalanceFreeMaterial, 10000101);
-    List.Add(ImbalanceFreeMaterial, 10000102);
-    List.Add(ImbalanceFreeMaterial, 10001001);
-    List.Add(ImbalanceFreeMaterial, 10100010);
-    List.Add(ImbalanceFreeMaterial, 10100100);
-    List.Add(ImbalanceFreeMaterial, 10200100);
-    List.Add(ImbalanceFreeMaterial, 100001001);
-    List.Add(ImbalanceFreeMaterial, 100100100);
-    List.Add(ImbalanceFreeMaterial, 100101000);
-    List.Add(ImbalanceFreeMaterial, 100101002);
-    List.Add(ImbalanceFreeMaterial, 100201001);
-    Call //("Endings without imbalance: index = 1 + own (pawns + 9 * (2 * rooks + bishops)) + 27 * the same for the opponent, as in Evaluate");
-    InitBoard.FreeSideRange = 27;
-    List.DeleteAll(ImbalanceFreeLookup);
-    Repeat ((InitBoard.FreeSideRange * InitBoard.FreeSideRange))
-    {
-        List.Add(ImbalanceFreeLookup, 0);
-    }
-    InitBoard.FreeKeyIdx = 1;
-    Repeat (List.Length(ImbalanceFreeMaterial))
-    {
-        InitBoard.FreePart = floor((ImbalanceFreeMaterial[InitBoard.FreeKeyIdx] / 100000));
-        InitBoard.FreeSlot = 1;
-        InitBoard.FreeMult = 1;
-        Repeat (2)
-        {
-            InitBoard.FreeSlot += (InitBoard.FreeMult * ((InitBoard.FreePart % 10) + (9 * ((2 * floor((InitBoard.FreePart / 1000))) + (floor((InitBoard.FreePart / 100)) % 10)))));
-            InitBoard.FreeMult = (InitBoard.FreeMult * InitBoard.FreeSideRange);
-            InitBoard.FreePart = (ImbalanceFreeMaterial[InitBoard.FreeKeyIdx] % 100000);
-        }
-        List.ReplaceItem(ImbalanceFreeLookup, InitBoard.FreeSlot, 1);
-        InitBoard.FreeKeyIdx += 1;
-    }
-    List.DeleteAll(EvalPinDir);
-    Repeat (64)
-    {
-        List.Add(EvalPinDir, 0);
-    }
-    List.DeleteAll(EvalKingShield);
-    Repeat (64)
-    {
-        List.Add(EvalKingShield, 0);
-    }
-    List.DeleteAll(EvalKingShieldKeep);
-    Const.MaxPlyStackFrames = 128;
-    Const.ProfileTime.EvaluateBaseIdx = 0;
-    Const.ProfileTime.MoveGenBaseIdx = 192;
-    Const.ProfileTime.AttackGenBaseIdx = 128;
-    Const.ProfileTime.PickMoveBaseIdx = 512;
-    Const.SnapshotPlyStride = 100;
-    Const.CheckInfoPlyStride = 8;
-    Glob.Search.PV = "";
-    Call UI.FormatPV;
-    Stg_FromSquareIdx = -1;
-    Stg_ToSquareIdx = -1;
-    Glob.Config.DebugMode = 0;
-    Glob.Clock.TimeControl = 0;
-    Glob.Clock.CurrentTime = Glob.Clock.InitialTime;
-    Glob.Clock.MoveCount = 0;
-    Glob.Config.IsTimeModelLogged = 0;
-    Glob.SearchWrp.PrevMoveEval = Const.Null;
-    Glob.SearchWrp.AvgCompletedDepth = Const.Null;
-    Glob.Game.MoveFromIdx = -1;
-    Glob.Game.MoveToIdx = -1;
-    GoK_ProgressValue = 0;
-    GoK_EvaluationValue = 0;
-    Glob.Config.IsAdvisorEnabled = 1;
-    Glob.Game.IsInUndo = 0;
-    GoK_OwnKingsideCastling = 65;
-    GoK_OppKingsideCastling = 67;
-    GoK_OwnQueensideCastling = 66;
-    GoK_OppQueensideCastling = 68;
-    Call InitCastlingKingSquares;
-    Glob.Board.HasOwnCastled = 0;
-    Glob.Board.HasOppKingMoved = 0;
-    Glob.Board.HasOppCastled = 0;
-    Glob.Board.HasOwnKingMoved = 0;
-    Glob.Board.HasOppRookKSMoved = 0;
-    Glob.Board.HasOppRookQSMoved = 0;
-    Glob.Board.HasOwnRookKSMoved = 0;
-    Glob.Board.HasOwnRookQSMoved = 0;
-    List.DeleteAll(GameMoves);
-    GoK_IsGameSuspended = 0;
-    Glob.UI.PrevProgressUpdate = 0;
-    Call //("Piece codes on the board: material value, positive for the own side and negative for the opponent");
-    GoK_Empty = 0;
-    GoK_OppKing = -50000;
-    GoK_OppQueen = -1269;
-    GoK_OppRook = -638;
-    GoK_OppBishop = -413;
-    GoK_OppKnight = -391;
-    GoK_OppPawn = -63;
-    GoK_OwnKing = 50000;
-    GoK_OwnQueen = 1269;
-    GoK_OwnRook = 638;
-    GoK_OwnBishop = 413;
-    GoK_OwnKnight = 391;
-    GoK_OwnPawn = 63;
-    Const.AbsMinCheckmateEval = (GoK_OwnKing - 10000);
-    Const.AbsMaxCheckmateEval = 100000;
-    Const.Null = 999999999;
-    Glob.Eval.InitMaterialKey = Const.Null;
-    Const.PawnAdvance.OppBack = 0;
-    Const.PawnAdvance.OppFront = 8;
-    Const.PawnAdvance.OwnBack = 16;
-    Const.PawnAdvance.OwnFront = 24;
-    Const.TTNodeCol.HashIdx = 0;
-    Const.TTNodeCol.MetaIdx = 1;
-    Const.TTNodeCol.BestMoveIdx = 2;
-    Const.TTNodeCol.ScoreIdx = 3;
-    Const.TTNodeCol.StaticEvalIdx = 4;
-    Const.TTType.None = 1;
-    Const.TTType.HighBound = 2;
-    Const.TTType.LowBound = 3;
-    Const.TTType.Exact = 4;
-    Const.TTNodeEntrySize = 5;
-    Const.PickPhase1HashMove = 1;
-    Const.PickPhase2GenerateCaptures = 2;
-    Const.PickPhase3PickCaptures = 3;
-    Const.PickPhase4GenerateRefutations = 4;
-    Const.PickPhase5PickRefutations = 5;
-    Const.PickPhase6GenerateRemaining = 6;
-    Const.PickPhase7PickRemaining = 7;
-    Const.PickPhase8Done = 8;
-    Const.PickCaptureStageMinPly = 2;
-    Const.CaptureGoodBaseScore = 7100000;
-    Const.MoveOrder.CaptureVictimWeight = 12;
-    Const.CaptureBadBaseScore = 1000000;
-    Const.SeeLosingCaptureMargin = 50;
-    Const.SeeLosingCaptureVictimDivisor = 4;
-    Const.Prof.TTNodeProbe = 0;
-    Const.Prof.TTNodeHit = 64;
-    Const.Prof.RazoringCalls = 128;
-    Const.Prof.RazoringTries = 192;
-    Const.Prof.RazoringHits = 256;
-    Const.Prof.RFPCalls = 320;
-    Const.Prof.RFPHits = 384;
-    Const.Prof.NMPCalls = 448;
-    Const.Prof.NMPTries = 512;
-    Const.Prof.NMPHits = 576;
-    Const.Prof.FutilityCalls = 640;
-    Const.Prof.FutilityHits = 704;
-    Const.Prof.DeltaCalls = 768;
-    Const.Prof.DeltaHits = 832;
-    Const.Prof.QSEECalls = 896;
-    Const.Prof.QSEEHits = 960;
-    Const.Prof.LMRCalls = 1024;
-    Const.Prof.LMRHits = 1088;
-    Const.Prof.PVSCalls = 1152;
-    Const.Prof.PVSReSearches = 1216;
-    Const.Prof.FullCalls = 1280;
-    Const.Prof.Ext = 1344;
-    Const.Prof.TTStaticProbe = 1472;
-    Const.Prof.TTStaticHit = 1536;
-    Const.Prof.TTMoveProbe = 1600;
-    Const.Prof.TTMoveHit = 1664;
-    Const.Prof.LazyCalls = 1728;
-    Const.Prof.LazyHits = 1792;
-    Const.MaxMovesPerGeneration = 300;
-    Const.PawnHashEntryCount = 65536;
-    Const.LazyEvalBaseMargin = 1815.5;
-    Call //("Correction history: weight of each table in the static score, as weight * table / 512 (tables bounded +-1024)");
-    Const.CorrHist.PawnWeight = 27;
-    Const.CorrHist.SideSize = 100000;
-    If (Glob.Config.IsScratch3 == 1)
-    {
-        Const.CorrHist.SideSize = 4096;
-    }
-    Const.CorrHist.NonPawnWeight = 23;
-    Const.CorrHist.ContinuationWeight = 15;
-    Call //("Material key: piece counts as digits of this base");
-    Const.Eval.MaterialKeyBase = 16;
-    Call //("Tapered piece-square cache: index = phase * PhaseStride + colour * ColourStride + piece type * PieceStride + square, phases 0 .. 128");
-    Const.TaperedPSTCache.PhaseStride = 1536;
-    Const.TaperedPSTCache.ColourStride = 768;
-    Const.TaperedPSTCache.PieceStride = 64;
-    Const.TaperedPSTCache.Size = 198144;
-    Call //("Side-to-move bonus of the evaluation (Evaluate adds it for the side to move); the corrections of the null-move static score and of the static-eval-difference history bonus use the same constant");
-    Const.Eval.SideToMoveBonus = 14;
-    Const.History.BonusQuadratic = 8;
-    Const.History.BonusLinear = 240;
-    Const.History.BonusOffset = 276;
-    Const.History.BonusMax = 1907;
-    Const.History.BigFailHighMargin = 63;
-    Const.History.FailLowExtraMarginPerDepth = 35;
-    Const.History.ContinuationGravity = 29952;
-    Call //("Pruning margins: razoring, reverse futility, futility, quiescence futility");
-    Const.Razoring.MarginBase = 174;
-    Const.Razoring.MarginPerDepthSquared = 129;
-    Const.ReverseFutility.MarginPerPly = 84;
-    Const.ReverseFutility.MarginFloor = 0;
-    Const.Futility.MarginBase = 103;
-    Const.Futility.MarginPerPly = 127;
-    Const.QS.FutilityMargin = 59;
-    Call //("Futility pruning: 0 = off, 1 = on");
-    Const.Pruning.Futility.IsEnabled = 1;
-    Const.TT.AgePlyPerSearch = 8;
-    Call //("ProbCut: 0 = off, 1 = on");
-    Const.ProbCut.IsEnabled = 0;
-    Const.LazyEvalWindowMargin = 400;
-    Const.LazyEvalBaseMargin2 = 1042;
-    Const.LazyEvalRootFactor = 1.25;
-    Const.LazyEvalMaterialDivisor = 32;
-    Const.PickGoodCaptureMinScore = 7000000;
-    Const.QuietMoveBaseScore = 2100000;
-    Const.QuietSortDepthFactor = 3000;
-    Call InitCoordLookup;
-    Call FillBoard;
-    List.DeleteAll(PieceIdxLookup);
-    Repeat (GoK_OwnKing)
-    {
-        List.Add(PieceIdxLookup, 0);
-    }
-    List.ReplaceItem(PieceIdxLookup, GoK_OwnPawn, 1);
-    List.ReplaceItem(PieceIdxLookup, GoK_OwnKnight, 2);
-    List.ReplaceItem(PieceIdxLookup, GoK_OwnBishop, 3);
-    List.ReplaceItem(PieceIdxLookup, GoK_OwnRook, 4);
-    List.ReplaceItem(PieceIdxLookup, GoK_OwnQueen, 5);
-    List.ReplaceItem(PieceIdxLookup, GoK_OwnKing, 6);
-    List.DeleteAll(PieceValueEg);
-    List.Add(PieceValueEg, 104);
-    List.Add(PieceValueEg, 427);
-    List.Add(PieceValueEg, 457.5);
-    List.Add(PieceValueEg, 690);
-    List.Add(PieceValueEg, 1341);
-    List.Add(PieceValueEg, 0);
-    List.DeleteItem(AttackTypeMaskWeights, all);
-    List.Add(AttackTypeMaskWeights, 1);
-    List.Add(AttackTypeMaskWeights, 10);
-    List.Add(AttackTypeMaskWeights, 100);
-    List.Add(AttackTypeMaskWeights, 1000);
-    List.Add(AttackTypeMaskWeights, 10000);
-    List.Add(AttackTypeMaskWeights, 0);
-    Const.CharsUpperCase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    List.DeleteItem(CharsUpperCaseList, all);
-    Call //("History table sizes: one block per side in each table; the index formulas are in GetStats and UpdateStats");
-    InitBoard.MainHistorySideSize = 4200;
-    InitBoard.CorrHistSideSize = Const.CorrHist.SideSize;
-    InitBoard.CorrHistSize = (2 * InitBoard.CorrHistSideSize);
-    InitBoard.ContHistorySideSize = (388 * 389);
-    InitBoard.ContHistorySize = (2 * InitBoard.ContHistorySideSize);
-    InitBoard.CorrContSideSize = (804 * 804);
-    InitBoard.CorrContSize = (2 * InitBoard.CorrContSideSize);
-    Call //("Main history: 4 threat states (from / to square attacked) of 2 sides * 4200 entries");
-    List.DeleteItem(HistoryMoveScores, all);
-    Repeat ((4 * (2 * InitBoard.MainHistorySideSize)))
-    {
-        List.Add(HistoryMoveScores, 0);
-    }
-    Call //("Capture history: (attacker type * 384 + victim type * 64 + square) + 2304 for the second side, at most 4608 entries");
-    List.DeleteAll(HistoryCaptureScores);
-    Repeat (4700)
-    {
-        List.Add(HistoryCaptureScores, 0);
-    }
-    If (List.Length(CorrHistVal) == InitBoard.CorrHistSize)
-    {
-        InitBoard.ListIdx = 1;
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.ReplaceItem(CorrHistVal, InitBoard.ListIdx, 0);
-            InitBoard.ListIdx += 1;
-        }
-    }
-    Else
-    {
-        List.DeleteAll(CorrHistVal);
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.Add(CorrHistVal, 0);
-        }
-    }
-    If (List.Length(CorrHistKey) == InitBoard.CorrHistSize)
-    {
-        InitBoard.ListIdx = 1;
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.ReplaceItem(CorrHistKey, InitBoard.ListIdx, 0);
-            InitBoard.ListIdx += 1;
-        }
-    }
-    Else
-    {
-        List.DeleteAll(CorrHistKey);
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.Add(CorrHistKey, 0);
-        }
-    }
-    If (List.Length(CorrHistNonPawnOwn) == InitBoard.CorrHistSize)
-    {
-        InitBoard.ListIdx = 1;
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.ReplaceItem(CorrHistNonPawnOwn, InitBoard.ListIdx, 0);
-            InitBoard.ListIdx += 1;
-        }
-    }
-    Else
-    {
-        List.DeleteAll(CorrHistNonPawnOwn);
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.Add(CorrHistNonPawnOwn, 0);
-        }
-    }
-    If (List.Length(CorrHistNonPawnOwnKey) == InitBoard.CorrHistSize)
-    {
-        InitBoard.ListIdx = 1;
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.ReplaceItem(CorrHistNonPawnOwnKey, InitBoard.ListIdx, 0);
-            InitBoard.ListIdx += 1;
-        }
-    }
-    Else
-    {
-        List.DeleteAll(CorrHistNonPawnOwnKey);
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.Add(CorrHistNonPawnOwnKey, 0);
-        }
-    }
-    If (List.Length(CorrHistNonPawnOpp) == InitBoard.CorrHistSize)
-    {
-        InitBoard.ListIdx = 1;
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.ReplaceItem(CorrHistNonPawnOpp, InitBoard.ListIdx, 0);
-            InitBoard.ListIdx += 1;
-        }
-    }
-    Else
-    {
-        List.DeleteAll(CorrHistNonPawnOpp);
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.Add(CorrHistNonPawnOpp, 0);
-        }
-    }
-    If (List.Length(CorrHistNonPawnOppKey) == InitBoard.CorrHistSize)
-    {
-        InitBoard.ListIdx = 1;
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.ReplaceItem(CorrHistNonPawnOppKey, InitBoard.ListIdx, 0);
-            InitBoard.ListIdx += 1;
-        }
-    }
-    Else
-    {
-        List.DeleteAll(CorrHistNonPawnOppKey);
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.Add(CorrHistNonPawnOppKey, 0);
-        }
-    }
-    If (List.Length(CorrHistMajor) == InitBoard.CorrHistSize)
-    {
-        InitBoard.ListIdx = 1;
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.ReplaceItem(CorrHistMajor, InitBoard.ListIdx, 0);
-            InitBoard.ListIdx += 1;
-        }
-    }
-    Else
-    {
-        List.DeleteAll(CorrHistMajor);
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.Add(CorrHistMajor, 0);
-        }
-    }
-    If (List.Length(CorrHistMajorKey) == InitBoard.CorrHistSize)
-    {
-        InitBoard.ListIdx = 1;
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.ReplaceItem(CorrHistMajorKey, InitBoard.ListIdx, 0);
-            InitBoard.ListIdx += 1;
-        }
-    }
-    Else
-    {
-        List.DeleteAll(CorrHistMajorKey);
-        Repeat (InitBoard.CorrHistSize)
-        {
-            List.Add(CorrHistMajorKey, 0);
-        }
-    }
-    Call //("Continuation tables exist on TurboWarp only (Scratch 3 list limit): empty there");
-    Call //("Correction history by earlier moves: 2 blocks of 804 * 804, index = block + 804 * (piece * 64 + square of move 1 back) + (piece * 64 + square of move 2 or 4 back) + 1, piece 0 .. 11");
-    If (List.Length(CorrHistCont) == InitBoard.CorrContSize)
-    {
-        InitBoard.ListIdx = 1;
-        Repeat (InitBoard.CorrContSize)
-        {
-            List.ReplaceItem(CorrHistCont, InitBoard.ListIdx, 0);
-            InitBoard.ListIdx += 1;
-        }
-    }
-    Else
-    {
-        List.DeleteAll(CorrHistCont);
-        If (Glob.Config.IsScratch3 == 0)
-        {
-            Repeat (InitBoard.CorrContSize)
-            {
-                List.Add(CorrHistCont, 0);
-            }
-        }
-    }
-    List.DeleteItem(HistoryCounterMoves, all);
-    Repeat (10000)
-    {
-        List.Add(HistoryCounterMoves, 0);
-    }
-    Call //("Continuation history: 2 blocks of 388 * 389, index = block + 389 * (piece * 64 + square of the earlier move) + (piece * 64 + square of this move) - 388, piece 0 .. 5");
-    If (List.Length(HistoryContinuation) == InitBoard.ContHistorySize)
-    {
-        InitBoard.ListIdx = 1;
-        Repeat (InitBoard.ContHistorySize)
-        {
-            List.ReplaceItem(HistoryContinuation, InitBoard.ListIdx, 0);
-            List.ReplaceItem(HistoryContinuation2, InitBoard.ListIdx, 0);
-            InitBoard.ListIdx += 1;
-        }
-    }
-    Else
-    {
-        List.DeleteItem(HistoryContinuation, all);
-        List.DeleteItem(HistoryContinuation2, all);
-        If (Glob.Config.IsScratch3 == 0)
-        {
-            Repeat (InitBoard.ContHistorySize)
-            {
-                List.Add(HistoryContinuation, 0);
-                List.Add(HistoryContinuation2, 0);
-            }
-        }
-    }
-    List.DeleteItem(BoardHistory, all);
-    List.DeleteItem(BoardHistoryHash, all);
-    List.DeleteItem(BoardHistoryFiftyMoves, all);
-    List.DeleteItem(BoardHistoryMetaState, all);
-    List.DeleteItem(BoardHistoryWasEngineMove, all);
-    List.DeleteItem(GameMovesAN, all);
-    Glob.Game.FenFullMove = 1;
-    Glob.Game.FenBlackToMove = 0;
-    Glob.Game.FenPlyBase = 0;
-    List.DeleteItem(BoardAttacked, all);
-    List.DeleteAll(AttackDirtySq1);
-    List.DeleteAll(AttackDirtySq2);
-    List.DeleteAll(AttackDirtyType1);
-    List.DeleteAll(AttackDirtyType2);
-    List.DeleteAll(BoardAttackedXRay);
-    List.DeleteItem(BoardAttackedEvasionTarget, all);
-    List.DeleteItem(BoardAttackedPiece, all);
-    List.DeleteItem(BoardAttackedTypeMask, all);
-    List.DeleteItem(BoardAttackerType, all);
-    List.DeleteItem(BoardAttackerType2, all);
-    Repeat ((2 * 64))
-    {
-        List.Add(BoardAttacked, 0);
-        List.Add(BoardAttackedXRay, 0);
-        List.Add(BoardAttackedPiece, 0);
-        List.Add(BoardAttackedTypeMask, 0);
-    }
-    Repeat (64)
-    {
-        List.Add(BoardAttackedEvasionTarget, 0);
-    }
-    Repeat ((2 * (6 * 64)))
-    {
-        List.Add(BoardAttackerType, 0);
-        List.Add(BoardAttackerType2, 0);
-    }
-    Call //("Due to the lack of local variables in Scratch, we emulate a method stack for recursive Minimax using lists");
-    List.DeleteItem(PlyHistoryBaseIdx, all);
-    List.DeleteItem(PlyIsOwn, all);
-    List.DeleteItem(PlySign, all);
-    List.DeleteItem(PlyContinuationBaseIdx, all);
-    List.DeleteItem(PlyCounterMoveBaseIdx, all);
-    List.DeleteItem(PlyCorrectionBaseIdx, all);
-    InitBoard.PlyIdx = 1;
-    Repeat ((Const.MaxPlyStackFrames + 2))
-    {
-        InitBoard.PlyParity = (InitBoard.PlyIdx % 2);
-        List.Add(PlyHistoryBaseIdx, (InitBoard.PlyParity * InitBoard.MainHistorySideSize));
-        List.Add(PlyIsOwn, InitBoard.PlyParity);
-        List.Add(PlySign, ((InitBoard.PlyParity * 2) - 1));
-        List.Add(PlyContinuationBaseIdx, (((1 - InitBoard.PlyParity) * InitBoard.ContHistorySideSize) - 388));
-        List.Add(PlyCounterMoveBaseIdx, (InitBoard.PlyParity * 1000));
-        List.Add(PlyCorrectionBaseIdx, (InitBoard.PlyParity * InitBoard.CorrHistSideSize));
-        InitBoard.PlyIdx += 1;
-    }
-    List.DeleteItem(PV, all);
-    List.DeleteItem(PVRaw, all);
-    List.DeleteItem(PVStable, all);
-    List.DeleteItem(PVStablePrev, all);
-    Repeat ((Const.MaxPlyStackFrames * Const.MaxPlyStackFrames))
-    {
-        List.Add(PV, 0);
-        List.Add(PVRaw, 0);
-    }
-    Call //("CastlingBit: the 8 bits of each castling state 0 .. 255, highest bit first");
-    List.DeleteItem(CastlingBit, all);
-    InitBoard.Idx = 0;
-    Repeat (256)
-    {
-        InitBoard.BitValue = 128;
-        Repeat (8)
-        {
-            List.Add(CastlingBit, (floor((InitBoard.Idx / InitBoard.BitValue)) % 2));
-            InitBoard.BitValue = (InitBoard.BitValue / 2);
-        }
-        InitBoard.Idx += 1;
-    }
-    List.DeleteItem(CastlingStatePow2, all);
-    InitBoard.Idx = 128;
-    Repeat (8)
-    {
-        List.Add(CastlingStatePow2, InitBoard.Idx);
-        InitBoard.Idx = (InitBoard.Idx / 2);
-    }
-    List.DeleteItem(PawnCount, all);
-    Repeat ((2 * 8))
-    {
-        List.Add(PawnCount, 0);
-    }
-    Call //("Generated moves are stored in per-ply segments of the Moves list");
-    List.DeleteAll(Moves);
-    List.DeleteAll(MovesScore);
-    List.DeleteAll(PickBadCaptureMoves);
-    List.DeleteAll(PickBadCaptureScores);
-    Repeat ((Const.MaxMovesPerGeneration * Const.MaxPlyStackFrames))
-    {
-        List.Add(Moves, 0);
-        List.Add(MovesScore, 0);
-        List.Add(PickBadCaptureMoves, 0);
-        List.Add(PickBadCaptureScores, 0);
-    }
-    List.DeleteAll(QuietsSearched);
-    List.DeleteAll(CapturesSearched);
-    Repeat ((64 * Const.MaxPlyStackFrames))
-    {
-        List.Add(QuietsSearched, 0);
-        List.Add(CapturesSearched, 0);
-    }
-    List.DeleteAll(PieceMobility);
-    Repeat (64)
-    {
-        List.Add(PieceMobility, 0);
-    }
-    List.DeleteAll(PickedPseudoLegalMoves);
-    List.DeleteAll(PickedPseudoLegalMovesScore);
-    Repeat ((Const.MaxMovesPerGeneration * Const.MaxPlyStackFrames))
-    {
-        List.Add(PickedPseudoLegalMoves, 0);
-        List.Add(PickedPseudoLegalMovesScore, 0);
-    }
-    Call ResetSearchState;
-}
-
-Define InitBoardPhase2 (warp=true)
-{
-    Call InitSEELists;
-    Call InitCaptureVictimBonus;
-    Call InitHashLookup;
-    Call InitMoveLk;
-    Call InitPawnAtckTgt;
-    Call InitMobilityBonusLookup;
-    Call InitKingSafety;
-    Call InitPieceSquareTables;
-    Call InitImbalanceLookup;
-    Call CalcBoardStats;
-    Call InitMovePos;
-    Call InitKingCheckSquares;
-    If (Glob.Book.IsBuilt == 0)
-    {
-        InitBoardPhase2.SavedIsPlayerBlack = Glob.Game.IsPlayerBlack;
-        List.DeleteAll(OpeningMovesMapHash);
-        List.DeleteAll(OpeningMovesMapMove);
-        List.DeleteAll(NumBookMapSegments);
-        Call //("Book map of both colours: per colour a start index and a length in NumBookMapSegments");
-        InitBoardPhase2.BookColour = 0;
-        Repeat (2)
-        {
-            Glob.Game.IsPlayerBlack = InitBoardPhase2.BookColour;
-            Call FillBoard;
-            Call CalcBoardStats;
-            Call InitBook;
-            InitBoardPhase2.SegmentStart = (List.Length(OpeningMovesMapHash) + 1);
-            List.Add(NumBookMapSegments, InitBoardPhase2.SegmentStart);
-            Call InitBookMap;
-            List.Add(NumBookMapSegments, ((List.Length(OpeningMovesMapHash) + 1) - InitBoardPhase2.SegmentStart));
-            InitBoardPhase2.BookColour += 1;
-        }
-        Glob.Game.IsPlayerBlack = InitBoardPhase2.SavedIsPlayerBlack;
-        Call FillBoard;
-        Call ResetSearchState;
-        Call CalcBoardStats;
-        Glob.Book.IsBuilt = 1;
-    }
-    Call InitChebyshev;
-    Call InitHistoryScores;
-    Call AddBoardToHistory(Const.Null);
-    Call AddToFiftyMoves((1 == 0));
-    Glob.Game.IsNewGamePending = 1;
 }
 
 Define InitBook (warp=true)
@@ -10878,9 +10260,675 @@ Define InitCoordLookup (warp=true)
     }
 }
 
+Define InitEngine (warp=true)
+{
+    If (Glob.Config.IsEngineInitialized == 1)
+    {
+        Stop(this script);
+    }
+    List.DeleteAll(ImbalanceFreeMaterial);
+    List.Add(ImbalanceFreeMaterial, 1000101);
+    List.Add(ImbalanceFreeMaterial, 10000101);
+    List.Add(ImbalanceFreeMaterial, 10000102);
+    List.Add(ImbalanceFreeMaterial, 10001001);
+    List.Add(ImbalanceFreeMaterial, 10100010);
+    List.Add(ImbalanceFreeMaterial, 10100100);
+    List.Add(ImbalanceFreeMaterial, 10200100);
+    List.Add(ImbalanceFreeMaterial, 100001001);
+    List.Add(ImbalanceFreeMaterial, 100100100);
+    List.Add(ImbalanceFreeMaterial, 100101000);
+    List.Add(ImbalanceFreeMaterial, 100101002);
+    List.Add(ImbalanceFreeMaterial, 100201001);
+    Call //("Endings without imbalance: index = 1 + own (pawns + 9 * (2 * rooks + bishops)) + 27 * the same for the opponent, as in Evaluate");
+    InitEngine.FreeSideRange = 27;
+    List.DeleteAll(ImbalanceFreeLookup);
+    Repeat ((InitEngine.FreeSideRange * InitEngine.FreeSideRange))
+    {
+        List.Add(ImbalanceFreeLookup, 0);
+    }
+    InitEngine.FreeKeyIdx = 1;
+    Repeat (List.Length(ImbalanceFreeMaterial))
+    {
+        InitEngine.FreePart = floor((ImbalanceFreeMaterial[InitEngine.FreeKeyIdx] / 100000));
+        InitEngine.FreeSlot = 1;
+        InitEngine.FreeMult = 1;
+        Repeat (2)
+        {
+            InitEngine.FreeSlot += (InitEngine.FreeMult * ((InitEngine.FreePart % 10) + (9 * ((2 * floor((InitEngine.FreePart / 1000))) + (floor((InitEngine.FreePart / 100)) % 10)))));
+            InitEngine.FreeMult = (InitEngine.FreeMult * InitEngine.FreeSideRange);
+            InitEngine.FreePart = (ImbalanceFreeMaterial[InitEngine.FreeKeyIdx] % 100000);
+        }
+        List.ReplaceItem(ImbalanceFreeLookup, InitEngine.FreeSlot, 1);
+        InitEngine.FreeKeyIdx += 1;
+    }
+    Const.MaxPlyStackFrames = 128;
+    Const.ProfileTime.EvaluateBaseIdx = 0;
+    Const.ProfileTime.MoveGenBaseIdx = 192;
+    Const.ProfileTime.AttackGenBaseIdx = 128;
+    Const.ProfileTime.PickMoveBaseIdx = 512;
+    Const.SnapshotPlyStride = 100;
+    Const.CheckInfoPlyStride = 8;
+    GoK_OwnKingsideCastling = 65;
+    GoK_OppKingsideCastling = 67;
+    GoK_OwnQueensideCastling = 66;
+    GoK_OppQueensideCastling = 68;
+    Call InitCastlingKingSquares;
+    Call //("Piece codes on the board: material value, positive for the own side and negative for the opponent");
+    GoK_Empty = 0;
+    GoK_OppKing = -50000;
+    GoK_OppQueen = -1269;
+    GoK_OppRook = -638;
+    GoK_OppBishop = -413;
+    GoK_OppKnight = -391;
+    GoK_OppPawn = -63;
+    GoK_OwnKing = 50000;
+    GoK_OwnQueen = 1269;
+    GoK_OwnRook = 638;
+    GoK_OwnBishop = 413;
+    GoK_OwnKnight = 391;
+    GoK_OwnPawn = 63;
+    Const.AbsMinCheckmateEval = (GoK_OwnKing - 10000);
+    Const.AbsMaxCheckmateEval = 100000;
+    Const.Null = 999999999;
+    Const.PawnAdvance.OppBack = 0;
+    Const.PawnAdvance.OppFront = 8;
+    Const.PawnAdvance.OwnBack = 16;
+    Const.PawnAdvance.OwnFront = 24;
+    Const.TTNodeCol.HashIdx = 0;
+    Const.TTNodeCol.MetaIdx = 1;
+    Const.TTNodeCol.BestMoveIdx = 2;
+    Const.TTNodeCol.ScoreIdx = 3;
+    Const.TTNodeCol.StaticEvalIdx = 4;
+    Const.TTType.None = 1;
+    Const.TTType.HighBound = 2;
+    Const.TTType.LowBound = 3;
+    Const.TTType.Exact = 4;
+    Const.TTNodeEntrySize = 5;
+    Const.PickPhase1HashMove = 1;
+    Const.PickPhase2GenerateCaptures = 2;
+    Const.PickPhase3PickCaptures = 3;
+    Const.PickPhase4GenerateRefutations = 4;
+    Const.PickPhase5PickRefutations = 5;
+    Const.PickPhase6GenerateRemaining = 6;
+    Const.PickPhase7PickRemaining = 7;
+    Const.PickPhase8Done = 8;
+    Const.PickCaptureStageMinPly = 2;
+    Const.CaptureGoodBaseScore = 7100000;
+    Const.MoveOrder.CaptureVictimWeight = 12;
+    Const.CaptureBadBaseScore = 1000000;
+    Const.SeeLosingCaptureMargin = 50;
+    Const.SeeLosingCaptureVictimDivisor = 4;
+    Const.Prof.TTNodeProbe = 0;
+    Const.Prof.TTNodeHit = 64;
+    Const.Prof.RazoringCalls = 128;
+    Const.Prof.RazoringTries = 192;
+    Const.Prof.RazoringHits = 256;
+    Const.Prof.RFPCalls = 320;
+    Const.Prof.RFPHits = 384;
+    Const.Prof.NMPCalls = 448;
+    Const.Prof.NMPTries = 512;
+    Const.Prof.NMPHits = 576;
+    Const.Prof.FutilityCalls = 640;
+    Const.Prof.FutilityHits = 704;
+    Const.Prof.DeltaCalls = 768;
+    Const.Prof.DeltaHits = 832;
+    Const.Prof.QSEECalls = 896;
+    Const.Prof.QSEEHits = 960;
+    Const.Prof.LMRCalls = 1024;
+    Const.Prof.LMRHits = 1088;
+    Const.Prof.PVSCalls = 1152;
+    Const.Prof.PVSReSearches = 1216;
+    Const.Prof.FullCalls = 1280;
+    Const.Prof.Ext = 1344;
+    Const.Prof.TTStaticProbe = 1472;
+    Const.Prof.TTStaticHit = 1536;
+    Const.Prof.TTMoveProbe = 1600;
+    Const.Prof.TTMoveHit = 1664;
+    Const.Prof.LazyCalls = 1728;
+    Const.Prof.LazyHits = 1792;
+    Const.MaxMovesPerGeneration = 300;
+    Const.PawnHashEntryCount = 65536;
+    Const.LazyEvalBaseMargin = 1815.5;
+    Call //("Correction history: weight of each table in the static score, as weight * table / 512 (tables bounded +-1024)");
+    Const.CorrHist.PawnWeight = 27;
+    Const.CorrHist.SideSize = 100000;
+    If (Glob.Config.IsScratch3 == 1)
+    {
+        Const.CorrHist.SideSize = 4096;
+    }
+    Const.CorrHist.NonPawnWeight = 23;
+    Const.CorrHist.ContinuationWeight = 15;
+    Call //("Material key: piece counts as digits of this base");
+    Const.Eval.MaterialKeyBase = 16;
+    Call //("Tapered piece-square cache: index = phase * PhaseStride + colour * ColourStride + piece type * PieceStride + square, phases 0 .. 128");
+    Const.TaperedPSTCache.PhaseStride = 1536;
+    Const.TaperedPSTCache.ColourStride = 768;
+    Const.TaperedPSTCache.PieceStride = 64;
+    Const.TaperedPSTCache.Size = 198144;
+    Call //("Side-to-move bonus of the evaluation (Evaluate adds it for the side to move); the corrections of the null-move static score and of the static-eval-difference history bonus use the same constant");
+    Const.Eval.SideToMoveBonus = 14;
+    Const.History.BonusQuadratic = 8;
+    Const.History.BonusLinear = 240;
+    Const.History.BonusOffset = 276;
+    Const.History.BonusMax = 1907;
+    Const.History.BigFailHighMargin = 63;
+    Const.History.FailLowExtraMarginPerDepth = 35;
+    Const.History.ContinuationGravity = 29952;
+    Call //("Pruning margins: razoring, reverse futility, futility, quiescence futility");
+    Const.Razoring.MarginBase = 174;
+    Const.Razoring.MarginPerDepthSquared = 129;
+    Const.ReverseFutility.MarginPerPly = 84;
+    Const.ReverseFutility.MarginFloor = 0;
+    Const.Futility.MarginBase = 103;
+    Const.Futility.MarginPerPly = 127;
+    Const.QS.FutilityMargin = 59;
+    Call //("Futility pruning: 0 = off, 1 = on");
+    Const.Pruning.Futility.IsEnabled = 1;
+    Const.TT.AgePlyPerSearch = 8;
+    Call //("ProbCut: 0 = off, 1 = on");
+    Const.ProbCut.IsEnabled = 0;
+    Const.LazyEvalWindowMargin = 400;
+    Const.LazyEvalBaseMargin2 = 1042;
+    Const.LazyEvalRootFactor = 1.25;
+    Const.LazyEvalMaterialDivisor = 32;
+    Const.PickGoodCaptureMinScore = 7000000;
+    Const.QuietMoveBaseScore = 2100000;
+    Const.QuietSortDepthFactor = 3000;
+    Call InitCoordLookup;
+    List.DeleteAll(PieceIdxLookup);
+    Repeat (GoK_OwnKing)
+    {
+        List.Add(PieceIdxLookup, 0);
+    }
+    List.ReplaceItem(PieceIdxLookup, GoK_OwnPawn, 1);
+    List.ReplaceItem(PieceIdxLookup, GoK_OwnKnight, 2);
+    List.ReplaceItem(PieceIdxLookup, GoK_OwnBishop, 3);
+    List.ReplaceItem(PieceIdxLookup, GoK_OwnRook, 4);
+    List.ReplaceItem(PieceIdxLookup, GoK_OwnQueen, 5);
+    List.ReplaceItem(PieceIdxLookup, GoK_OwnKing, 6);
+    List.DeleteAll(PieceValueEg);
+    List.Add(PieceValueEg, 104);
+    List.Add(PieceValueEg, 427);
+    List.Add(PieceValueEg, 457.5);
+    List.Add(PieceValueEg, 690);
+    List.Add(PieceValueEg, 1341);
+    List.Add(PieceValueEg, 0);
+    List.DeleteItem(AttackTypeMaskWeights, all);
+    List.Add(AttackTypeMaskWeights, 1);
+    List.Add(AttackTypeMaskWeights, 10);
+    List.Add(AttackTypeMaskWeights, 100);
+    List.Add(AttackTypeMaskWeights, 1000);
+    List.Add(AttackTypeMaskWeights, 10000);
+    List.Add(AttackTypeMaskWeights, 0);
+    Const.CharsUpperCase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    List.DeleteItem(CharsUpperCaseList, all);
+    Call //("CastlingBit: the 8 bits of each castling state 0 .. 255, highest bit first");
+    List.DeleteItem(CastlingBit, all);
+    InitEngine.Idx = 0;
+    Repeat (256)
+    {
+        InitEngine.BitValue = 128;
+        Repeat (8)
+        {
+            List.Add(CastlingBit, (floor((InitEngine.Idx / InitEngine.BitValue)) % 2));
+            InitEngine.BitValue = (InitEngine.BitValue / 2);
+        }
+        InitEngine.Idx += 1;
+    }
+    List.DeleteItem(CastlingStatePow2, all);
+    InitEngine.Idx = 128;
+    Repeat (8)
+    {
+        List.Add(CastlingStatePow2, InitEngine.Idx);
+        InitEngine.Idx = (InitEngine.Idx / 2);
+    }
+    List.DeleteItem(PawnCount, all);
+    Repeat ((2 * 8))
+    {
+        List.Add(PawnCount, 0);
+    }
+    Call //("Generated moves are stored in per-ply segments of the Moves list");
+    List.DeleteAll(Moves);
+    List.DeleteAll(MovesScore);
+    List.DeleteAll(PickBadCaptureMoves);
+    List.DeleteAll(PickBadCaptureScores);
+    Repeat ((Const.MaxMovesPerGeneration * Const.MaxPlyStackFrames))
+    {
+        List.Add(Moves, 0);
+        List.Add(MovesScore, 0);
+        List.Add(PickBadCaptureMoves, 0);
+        List.Add(PickBadCaptureScores, 0);
+    }
+    List.DeleteAll(QuietsSearched);
+    List.DeleteAll(CapturesSearched);
+    Repeat ((64 * Const.MaxPlyStackFrames))
+    {
+        List.Add(QuietsSearched, 0);
+        List.Add(CapturesSearched, 0);
+    }
+    List.DeleteAll(PickedPseudoLegalMoves);
+    List.DeleteAll(PickedPseudoLegalMovesScore);
+    Repeat ((Const.MaxMovesPerGeneration * Const.MaxPlyStackFrames))
+    {
+        List.Add(PickedPseudoLegalMoves, 0);
+        List.Add(PickedPseudoLegalMovesScore, 0);
+    }
+    Call InitSEELists;
+    Call InitCaptureVictimBonus;
+    Call InitHashLookup;
+    Call InitMoveLk;
+    Call InitPawnAtckTgt;
+    Call InitMobilityBonusLookup;
+    Call InitKingSafety;
+    Call InitPieceSquareTables;
+    Call InitImbalanceLookup;
+    Call InitMovePos;
+    Call InitKingCheckSquares;
+    Call ResetSearchState;
+    InitEngine.SavedIsPlayerBlack = Glob.Game.IsPlayerBlack;
+    List.DeleteAll(OpeningMovesMapHash);
+    List.DeleteAll(OpeningMovesMapMove);
+    List.DeleteAll(NumBookMapSegments);
+    Call //("Book map of both colours: per colour a start index and a length in NumBookMapSegments");
+    InitEngine.BookColour = 0;
+    Repeat (2)
+    {
+        Glob.Game.IsPlayerBlack = InitEngine.BookColour;
+        Call FillBoard;
+        Call CalcBoardStats;
+        Call InitBook;
+        InitEngine.SegmentStart = (List.Length(OpeningMovesMapHash) + 1);
+        List.Add(NumBookMapSegments, InitEngine.SegmentStart);
+        Call InitBookMap;
+        List.Add(NumBookMapSegments, ((List.Length(OpeningMovesMapHash) + 1) - InitEngine.SegmentStart));
+        InitEngine.BookColour += 1;
+    }
+    Glob.Game.IsPlayerBlack = InitEngine.SavedIsPlayerBlack;
+    Call InitChebyshev;
+    Glob.Config.IsEngineInitialized = 1;
+}
+
+Define InitGame (warp=true)
+{
+    List.DeleteAll(EvalKing.AttackerSeen);
+    Repeat (64)
+    {
+        List.Add(EvalKing.AttackerSeen, 0);
+    }
+    List.DeleteAll(EvalKing.UnsafeSeen);
+    Repeat (64)
+    {
+        List.Add(EvalKing.UnsafeSeen, 0);
+    }
+    Call //("Stamp lists: indexed by move code * 10 + 1 (largest move code 6464)");
+    List.DeleteAll(CalcMovesStamp);
+    Repeat (64700)
+    {
+        List.Add(CalcMovesStamp, 0);
+    }
+    List.DeleteAll(SearchPly1EvalStamp);
+    Repeat (64700)
+    {
+        List.Add(SearchPly1EvalStamp, 0);
+    }
+    Glob.EvalKing.SideStamp = 0;
+    Glob.GenMoves.ListStamp = 0;
+    Glob.Search.Ply1EvalStamp = 0;
+    Call //("Material table: indexed by (material key mod 4093) + 1, 4093 being prime");
+    InitGame.MaterialTableSize = 4093;
+    List.DeleteAll(EvalMT.Keys);
+    Repeat (InitGame.MaterialTableSize)
+    {
+        List.Add(EvalMT.Keys, 0);
+    }
+    List.DeleteAll(EvalMT.OwnMg);
+    Repeat (InitGame.MaterialTableSize)
+    {
+        List.Add(EvalMT.OwnMg, 0);
+    }
+    List.DeleteAll(EvalMT.OwnEg);
+    Repeat (InitGame.MaterialTableSize)
+    {
+        List.Add(EvalMT.OwnEg, 0);
+    }
+    List.DeleteAll(EvalMT.OppMg);
+    Repeat (InitGame.MaterialTableSize)
+    {
+        List.Add(EvalMT.OppMg, 0);
+    }
+    List.DeleteAll(EvalMT.OppEg);
+    Repeat (InitGame.MaterialTableSize)
+    {
+        List.Add(EvalMT.OppEg, 0);
+    }
+    List.DeleteAll(EvalPinDir);
+    Repeat (64)
+    {
+        List.Add(EvalPinDir, 0);
+    }
+    List.DeleteAll(EvalKingShield);
+    Repeat (64)
+    {
+        List.Add(EvalKingShield, 0);
+    }
+    List.DeleteAll(EvalKingShieldKeep);
+    Glob.Search.PV = "";
+    Call UI.FormatPV;
+    Stg_FromSquareIdx = -1;
+    Stg_ToSquareIdx = -1;
+    Glob.Config.DebugMode = 0;
+    Glob.Clock.TimeControl = 0;
+    Glob.Clock.CurrentTime = Glob.Clock.InitialTime;
+    Glob.Clock.MoveCount = 0;
+    Glob.Config.IsTimeModelLogged = 0;
+    Glob.SearchWrp.PrevMoveEval = Const.Null;
+    Glob.SearchWrp.AvgCompletedDepth = Const.Null;
+    Glob.Game.MoveFromIdx = -1;
+    Glob.Game.MoveToIdx = -1;
+    GoK_ProgressValue = 0;
+    GoK_EvaluationValue = 0;
+    Glob.Config.IsAdvisorEnabled = 1;
+    Glob.Game.IsInUndo = 0;
+    Glob.Board.HasOwnCastled = 0;
+    Glob.Board.HasOppKingMoved = 0;
+    Glob.Board.HasOppCastled = 0;
+    Glob.Board.HasOwnKingMoved = 0;
+    Glob.Board.HasOppRookKSMoved = 0;
+    Glob.Board.HasOppRookQSMoved = 0;
+    Glob.Board.HasOwnRookKSMoved = 0;
+    Glob.Board.HasOwnRookQSMoved = 0;
+    List.DeleteAll(GameMoves);
+    GoK_IsGameSuspended = 0;
+    Glob.UI.PrevProgressUpdate = 0;
+    Glob.Eval.InitMaterialKey = Const.Null;
+    Call FillBoard;
+    Call //("History table sizes: one block per side in each table; the index formulas are in GetStats and UpdateStats");
+    InitGame.MainHistorySideSize = 4200;
+    InitGame.CorrHistSideSize = Const.CorrHist.SideSize;
+    InitGame.CorrHistSize = (2 * InitGame.CorrHistSideSize);
+    InitGame.ContHistorySideSize = (388 * 389);
+    InitGame.ContHistorySize = (2 * InitGame.ContHistorySideSize);
+    InitGame.CorrContSideSize = (804 * 804);
+    InitGame.CorrContSize = (2 * InitGame.CorrContSideSize);
+    Call //("Main history: 4 threat states (from / to square attacked) of 2 sides * 4200 entries");
+    List.DeleteItem(HistoryMoveScores, all);
+    Repeat ((4 * (2 * InitGame.MainHistorySideSize)))
+    {
+        List.Add(HistoryMoveScores, 0);
+    }
+    Call //("Capture history: (attacker type * 384 + victim type * 64 + square) + 2304 for the second side, at most 4608 entries");
+    List.DeleteAll(HistoryCaptureScores);
+    Repeat (4700)
+    {
+        List.Add(HistoryCaptureScores, 0);
+    }
+    If (List.Length(CorrHistVal) == InitGame.CorrHistSize)
+    {
+        InitGame.ListIdx = 1;
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.ReplaceItem(CorrHistVal, InitGame.ListIdx, 0);
+            InitGame.ListIdx += 1;
+        }
+    }
+    Else
+    {
+        List.DeleteAll(CorrHistVal);
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.Add(CorrHistVal, 0);
+        }
+    }
+    If (List.Length(CorrHistKey) == InitGame.CorrHistSize)
+    {
+        InitGame.ListIdx = 1;
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.ReplaceItem(CorrHistKey, InitGame.ListIdx, 0);
+            InitGame.ListIdx += 1;
+        }
+    }
+    Else
+    {
+        List.DeleteAll(CorrHistKey);
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.Add(CorrHistKey, 0);
+        }
+    }
+    If (List.Length(CorrHistNonPawnOwn) == InitGame.CorrHistSize)
+    {
+        InitGame.ListIdx = 1;
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.ReplaceItem(CorrHistNonPawnOwn, InitGame.ListIdx, 0);
+            InitGame.ListIdx += 1;
+        }
+    }
+    Else
+    {
+        List.DeleteAll(CorrHistNonPawnOwn);
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.Add(CorrHistNonPawnOwn, 0);
+        }
+    }
+    If (List.Length(CorrHistNonPawnOwnKey) == InitGame.CorrHistSize)
+    {
+        InitGame.ListIdx = 1;
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.ReplaceItem(CorrHistNonPawnOwnKey, InitGame.ListIdx, 0);
+            InitGame.ListIdx += 1;
+        }
+    }
+    Else
+    {
+        List.DeleteAll(CorrHistNonPawnOwnKey);
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.Add(CorrHistNonPawnOwnKey, 0);
+        }
+    }
+    If (List.Length(CorrHistNonPawnOpp) == InitGame.CorrHistSize)
+    {
+        InitGame.ListIdx = 1;
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.ReplaceItem(CorrHistNonPawnOpp, InitGame.ListIdx, 0);
+            InitGame.ListIdx += 1;
+        }
+    }
+    Else
+    {
+        List.DeleteAll(CorrHistNonPawnOpp);
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.Add(CorrHistNonPawnOpp, 0);
+        }
+    }
+    If (List.Length(CorrHistNonPawnOppKey) == InitGame.CorrHistSize)
+    {
+        InitGame.ListIdx = 1;
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.ReplaceItem(CorrHistNonPawnOppKey, InitGame.ListIdx, 0);
+            InitGame.ListIdx += 1;
+        }
+    }
+    Else
+    {
+        List.DeleteAll(CorrHistNonPawnOppKey);
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.Add(CorrHistNonPawnOppKey, 0);
+        }
+    }
+    If (List.Length(CorrHistMajor) == InitGame.CorrHistSize)
+    {
+        InitGame.ListIdx = 1;
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.ReplaceItem(CorrHistMajor, InitGame.ListIdx, 0);
+            InitGame.ListIdx += 1;
+        }
+    }
+    Else
+    {
+        List.DeleteAll(CorrHistMajor);
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.Add(CorrHistMajor, 0);
+        }
+    }
+    If (List.Length(CorrHistMajorKey) == InitGame.CorrHistSize)
+    {
+        InitGame.ListIdx = 1;
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.ReplaceItem(CorrHistMajorKey, InitGame.ListIdx, 0);
+            InitGame.ListIdx += 1;
+        }
+    }
+    Else
+    {
+        List.DeleteAll(CorrHistMajorKey);
+        Repeat (InitGame.CorrHistSize)
+        {
+            List.Add(CorrHistMajorKey, 0);
+        }
+    }
+    Call //("Continuation tables exist on TurboWarp only (Scratch 3 list limit): empty there");
+    Call //("Correction history by earlier moves: 2 blocks of 804 * 804, index = block + 804 * (piece * 64 + square of move 1 back) + (piece * 64 + square of move 2 or 4 back) + 1, piece 0 .. 11");
+    If (List.Length(CorrHistCont) == InitGame.CorrContSize)
+    {
+        InitGame.ListIdx = 1;
+        Repeat (InitGame.CorrContSize)
+        {
+            List.ReplaceItem(CorrHistCont, InitGame.ListIdx, 0);
+            InitGame.ListIdx += 1;
+        }
+    }
+    Else
+    {
+        List.DeleteAll(CorrHistCont);
+        If (Glob.Config.IsScratch3 == 0)
+        {
+            Repeat (InitGame.CorrContSize)
+            {
+                List.Add(CorrHistCont, 0);
+            }
+        }
+    }
+    List.DeleteItem(HistoryCounterMoves, all);
+    Repeat (10000)
+    {
+        List.Add(HistoryCounterMoves, 0);
+    }
+    Call //("Continuation history: 2 blocks of 388 * 389, index = block + 389 * (piece * 64 + square of the earlier move) + (piece * 64 + square of this move) - 388, piece 0 .. 5");
+    If (List.Length(HistoryContinuation) == InitGame.ContHistorySize)
+    {
+        InitGame.ListIdx = 1;
+        Repeat (InitGame.ContHistorySize)
+        {
+            List.ReplaceItem(HistoryContinuation, InitGame.ListIdx, 0);
+            List.ReplaceItem(HistoryContinuation2, InitGame.ListIdx, 0);
+            InitGame.ListIdx += 1;
+        }
+    }
+    Else
+    {
+        List.DeleteItem(HistoryContinuation, all);
+        List.DeleteItem(HistoryContinuation2, all);
+        If (Glob.Config.IsScratch3 == 0)
+        {
+            Repeat (InitGame.ContHistorySize)
+            {
+                List.Add(HistoryContinuation, 0);
+                List.Add(HistoryContinuation2, 0);
+            }
+        }
+    }
+    List.DeleteItem(BoardHistory, all);
+    List.DeleteItem(BoardHistoryHash, all);
+    List.DeleteItem(BoardHistoryFiftyMoves, all);
+    List.DeleteItem(BoardHistoryMetaState, all);
+    List.DeleteItem(BoardHistoryWasEngineMove, all);
+    List.DeleteItem(GameMovesAN, all);
+    Glob.Game.FenFullMove = 1;
+    Glob.Game.FenBlackToMove = 0;
+    Glob.Game.FenPlyBase = 0;
+    List.DeleteItem(BoardAttacked, all);
+    List.DeleteAll(AttackDirtySq1);
+    List.DeleteAll(AttackDirtySq2);
+    List.DeleteAll(AttackDirtyType1);
+    List.DeleteAll(AttackDirtyType2);
+    List.DeleteAll(BoardAttackedXRay);
+    List.DeleteItem(BoardAttackedEvasionTarget, all);
+    List.DeleteItem(BoardAttackedPiece, all);
+    List.DeleteItem(BoardAttackedTypeMask, all);
+    List.DeleteItem(BoardAttackerType, all);
+    List.DeleteItem(BoardAttackerType2, all);
+    Repeat ((2 * 64))
+    {
+        List.Add(BoardAttacked, 0);
+        List.Add(BoardAttackedXRay, 0);
+        List.Add(BoardAttackedPiece, 0);
+        List.Add(BoardAttackedTypeMask, 0);
+    }
+    Repeat (64)
+    {
+        List.Add(BoardAttackedEvasionTarget, 0);
+    }
+    Repeat ((2 * (6 * 64)))
+    {
+        List.Add(BoardAttackerType, 0);
+        List.Add(BoardAttackerType2, 0);
+    }
+    Call //("Due to the lack of local variables in Scratch, we emulate a method stack for recursive Minimax using lists");
+    List.DeleteItem(PlyHistoryBaseIdx, all);
+    List.DeleteItem(PlyIsOwn, all);
+    List.DeleteItem(PlySign, all);
+    List.DeleteItem(PlyContinuationBaseIdx, all);
+    List.DeleteItem(PlyCounterMoveBaseIdx, all);
+    List.DeleteItem(PlyCorrectionBaseIdx, all);
+    InitGame.PlyIdx = 1;
+    Repeat ((Const.MaxPlyStackFrames + 2))
+    {
+        InitGame.PlyParity = (InitGame.PlyIdx % 2);
+        List.Add(PlyHistoryBaseIdx, (InitGame.PlyParity * InitGame.MainHistorySideSize));
+        List.Add(PlyIsOwn, InitGame.PlyParity);
+        List.Add(PlySign, ((InitGame.PlyParity * 2) - 1));
+        List.Add(PlyContinuationBaseIdx, (((1 - InitGame.PlyParity) * InitGame.ContHistorySideSize) - 388));
+        List.Add(PlyCounterMoveBaseIdx, (InitGame.PlyParity * 1000));
+        List.Add(PlyCorrectionBaseIdx, (InitGame.PlyParity * InitGame.CorrHistSideSize));
+        InitGame.PlyIdx += 1;
+    }
+    List.DeleteItem(PV, all);
+    List.DeleteItem(PVRaw, all);
+    List.DeleteItem(PVStable, all);
+    List.DeleteItem(PVStablePrev, all);
+    Repeat ((Const.MaxPlyStackFrames * Const.MaxPlyStackFrames))
+    {
+        List.Add(PV, 0);
+        List.Add(PVRaw, 0);
+    }
+    List.DeleteAll(PieceMobility);
+    Repeat (64)
+    {
+        List.Add(PieceMobility, 0);
+    }
+    Call ResetSearchState;
+    Glob.TT.CurrentAge = 0;
+    Call ClearTT;
+    Call CalcBoardStats;
+    Call AddBoardToHistory(Const.Null);
+    Call AddToFiftyMoves((1 == 0));
+    Glob.Game.IsNewGamePending = 1;
+}
+
 Define InitHashLookup (warp=true)
 {
-    Glob.TT.CurrentAge = 0;
     List.DeleteItem(PosPieceHashLookup, all);
     Call //("Piece-square hash values of 46 bits: high 31 bits from Seed = Seed * 40014 % 2147483563, low 15 bits from Seed2 = Seed2 * 40692 % 2147483399 (two independent generators); index = (piece index - 1) * 64 + square, + 6 * 64 for opponent pieces");
     InitHashLookup.Seed = 1070372;
@@ -10892,7 +10940,6 @@ Define InitHashLookup (warp=true)
         List.Add(PosPieceHashLookup, ((((InitHashLookup.Seed - 1) * 32768) + (InitHashLookup.Seed2 % 32768)) + 1));
     }
     Call InitRepetitionMoves;
-    Call ClearTT;
     If (Not ((List.Length(PawnHash.Keys) == Const.PawnHashEntryCount)))
     {
         List.DeleteAll(PawnHash.Keys);
@@ -10914,16 +10961,6 @@ Define InitHashLookup (warp=true)
             List.Add(PawnHash.PassedFilesOwn, 0);
             List.Add(PawnHash.PassedFilesOpp, 0);
         }
-    }
-}
-
-Define InitHistoryScores (warp=true)
-{
-    InitHistoryScores.Idx = 1;
-    Repeat (List.Length(HistoryMoveScores))
-    {
-        List.ReplaceItem(HistoryMoveScores, InitHistoryScores.Idx, 0);
-        InitHistoryScores.Idx += 1;
     }
 }
 
@@ -13612,8 +13649,9 @@ Define IsCheckingPieceImpl(string Idx)(string Piece) (warp=true)
 Define IsDrawByMaterial (warp=true)
 {
     Call //("Insufficient material: nothing but the kings and at most one minor piece");
-    IsDrawByMaterial.OwnMinorCount = 0;
-    IsDrawByMaterial.OppMinorCount = 0;
+    IsDrawByMaterial.KnightCount = 0;
+    IsDrawByMaterial.BishopsOdd = 0;
+    IsDrawByMaterial.BishopsEven = 0;
     IsDrawByMaterial.SqIdx = 1;
     Ret.IsDrawByMaterial.IsDraw = 0;
     Repeat (64)
@@ -13621,19 +13659,28 @@ Define IsDrawByMaterial (warp=true)
         IsDrawByMaterial.Piece = Board[IsDrawByMaterial.SqIdx];
         If (Not ((IsDrawByMaterial.Piece == 0)))
         {
-            If ((IsDrawByMaterial.Piece == GoK_OwnBishop) Or (IsDrawByMaterial.Piece == GoK_OwnKnight))
+            IsDrawByMaterial.PieceType = abs(IsDrawByMaterial.Piece);
+            If (IsDrawByMaterial.PieceType == GoK_OwnKnight)
             {
-                IsDrawByMaterial.OwnMinorCount += 1;
+                IsDrawByMaterial.KnightCount += 1;
             }
             Else
             {
-                If ((IsDrawByMaterial.Piece == GoK_OppBishop) Or (IsDrawByMaterial.Piece == GoK_OppKnight))
+                If (IsDrawByMaterial.PieceType == GoK_OwnBishop)
                 {
-                    IsDrawByMaterial.OppMinorCount += 1;
+                    IsDrawByMaterial.SquareSum = (IdxToFile[IsDrawByMaterial.SqIdx] + IdxToRank[IsDrawByMaterial.SqIdx]);
+                    If ((IsDrawByMaterial.SquareSum - (2 * floor((IsDrawByMaterial.SquareSum / 2)))) == 1)
+                    {
+                        IsDrawByMaterial.BishopsOdd += 1;
+                    }
+                    Else
+                    {
+                        IsDrawByMaterial.BishopsEven += 1;
+                    }
                 }
                 Else
                 {
-                    If (Not ((abs(IsDrawByMaterial.Piece) == GoK_OwnKing)))
+                    If (Not ((IsDrawByMaterial.PieceType == GoK_OwnKing)))
                     {
                         Stop(this script);
                     }
@@ -13642,7 +13689,7 @@ Define IsDrawByMaterial (warp=true)
         }
         IsDrawByMaterial.SqIdx += 1;
     }
-    If ((IsDrawByMaterial.OwnMinorCount + IsDrawByMaterial.OppMinorCount) < 2)
+    If ((((IsDrawByMaterial.KnightCount + IsDrawByMaterial.BishopsOdd) + IsDrawByMaterial.BishopsEven) < 2) Or ((IsDrawByMaterial.KnightCount == 0) And ((IsDrawByMaterial.BishopsOdd == 0) Or (IsDrawByMaterial.BishopsEven == 0))))
     {
         Ret.IsDrawByMaterial.IsDraw = 1;
     }
@@ -13662,6 +13709,7 @@ Define IsDrawByStalemate(string Ply) (warp=true)
     Call CalcBoardAttackedByMove((Ply + 1));
     Call StoreAttackInfo((Ply + 1))(Ply);
     List.ReplaceItem(BoardAttackedCalculated, Ply, 1);
+    Call SetInitialEP(Ply);
     Call GenMovesWrapper(Ply)((1 == 0))((1 == 0))((1 == 0));
     List.ReplaceItem(BoardAttackedCalculated, Ply, 0);
     If (Quiescence[Ply] == 0)
@@ -13692,10 +13740,10 @@ Define IsDrawByStalemate(string Ply) (warp=true)
 Define IsEngineValidMove(string Move) (warp=true)
 {
     Call //("Legal move: in the generated move list and not leaving the own king in check");
-    Call GenerateMovesPublic(1);
     Ret.IsEngineValidMove.IsValid = 0;
     If (Not ((Move == Const.Null)))
     {
+        Call GenerateMovesPublic(1);
         If List.ContainsItem(Moves1, Move)
         {
             Ret.IsEngineValidMove.IsValid = 1;
@@ -13715,6 +13763,37 @@ Define IsEngineValidMove(string Move) (warp=true)
             Ret.IsEngineValidMove.IsValid = 0;
         }
         Call RevertMove(1);
+    }
+}
+
+Define IsEnPassantLegal (warp=true)
+{
+    Ret.IsEnPassantLegal.IsLegal = 0;
+    IsEnPassantLegal.PawnIdx = EnPassantTarget[1];
+    If (Not ((IsEnPassantLegal.PawnIdx == Const.Null)))
+    {
+        IsEnPassantLegal.Pawn = Board[IsEnPassantLegal.PawnIdx];
+        IsEnPassantLegal.IsOwnPawn = ((IsEnPassantLegal.Pawn > 0) + 0);
+        IsEnPassantLegal.TargetIdx = ((IsEnPassantLegal.PawnIdx + 8) - (16 * IsEnPassantLegal.IsOwnPawn));
+        IsEnPassantLegal.SourceIdx = (IsEnPassantLegal.PawnIdx - 1);
+        Repeat (2)
+        {
+            If ((Board[IsEnPassantLegal.TargetIdx] == 0) And ((Board[IsEnPassantLegal.SourceIdx] == (0 - IsEnPassantLegal.Pawn)) And (abs((IdxToFile[IsEnPassantLegal.SourceIdx] - IdxToFile[IsEnPassantLegal.PawnIdx])) == 1)))
+            {
+                List.ReplaceItem(Board, IsEnPassantLegal.TargetIdx, (0 - IsEnPassantLegal.Pawn));
+                List.ReplaceItem(Board, IsEnPassantLegal.SourceIdx, 0);
+                List.ReplaceItem(Board, IsEnPassantLegal.PawnIdx, 0);
+                Call IsChecked((2 - (IsEnPassantLegal.IsOwnPawn == PlyIsOwn[1])));
+                List.ReplaceItem(Board, IsEnPassantLegal.TargetIdx, 0);
+                List.ReplaceItem(Board, IsEnPassantLegal.SourceIdx, (0 - IsEnPassantLegal.Pawn));
+                List.ReplaceItem(Board, IsEnPassantLegal.PawnIdx, IsEnPassantLegal.Pawn);
+                If (Ret.IsChecked.IsChecked == 0)
+                {
+                    Ret.IsEnPassantLegal.IsLegal = 1;
+                }
+            }
+            IsEnPassantLegal.SourceIdx += 2;
+        }
     }
 }
 
@@ -16724,6 +16803,7 @@ Define ResetSearchState (warp=true)
     List.DeleteAll(NodeTTHorizon);
     List.DeleteAll(NodeTTIsPv);
     List.DeleteAll(NodeTTMove);
+    List.DeleteAll(NodeTTIsTactical);
     List.DeleteAll(NodeTTQSMeta);
     List.DeleteAll(NodeTTScore);
     List.DeleteAll(NodeTTStaticEval);
@@ -16828,6 +16908,7 @@ Define ResetSearchState (warp=true)
         List.Add(NodeTTStaticEval, Const.Null);
         List.Add(NodeTTIsPv, 0);
         List.Add(NodeTTMove, Const.Null);
+        List.Add(NodeTTIsTactical, 0);
         List.Add(NodeTTQSMeta, Const.Null);
         List.Add(NodeTTHorizon, Const.Null);
         List.Add(NodeTTType, Const.Null);
@@ -17928,9 +18009,20 @@ Define Search_DetectDraw(string Ply) (warp=true)
         Call //("Insufficient material: no pawn, queen or rook, at most one minor piece in total");
         If ((((Glob.Board.OwnQueenCount + 0) == 0) And (Glob.Board.OppQueenCount == 0)) And ((Glob.Board.OwnPawnCount == 0) And (Glob.Board.OppPawnCount == 0)))
         {
-            If (((Glob.Board.OwnRookCount + Glob.Board.OppRookCount) == 0) And ((Glob.Board.OwnRBKCount + Glob.Board.OppRBKCount) < 2))
+            If ((Glob.Board.OwnRookCount + Glob.Board.OppRookCount) == 0)
             {
-                Search_DetectDraw.IsDraw = 1;
+                If ((Glob.Board.OwnRBKCount + Glob.Board.OppRBKCount) < 2)
+                {
+                    Search_DetectDraw.IsDraw = 1;
+                }
+                Else
+                {
+                    If ((Glob.Board.OwnRBKCount + Glob.Board.OppRBKCount) == (Glob.Board.OwnBishopCount + Glob.Board.OppBishopCount))
+                    {
+                        Call IsDrawByMaterial;
+                        Search_DetectDraw.IsDraw = Ret.IsDrawByMaterial.IsDraw;
+                    }
+                }
             }
         }
     }
@@ -18056,14 +18148,7 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
     If ((((Not (Quiescence)) And (Search_Futility.Ply > 1)) And ((Search_Futility.IsScoreKnown == 1) And ((Search_Futility.Target == 0) And (Search_Futility.Promotion == 0)))) And (Search_Futility.PutsInCheck == 0))
     {
         Call //("Late move pruning: more than (3 + d * d) / (2 - improving) + history * 985 / 8388608 legal moves tried, d = min(depth, 15); the remaining quiet moves are skipped too");
-        Call GetImproving(Search_Futility.Ply);
-        Search_Futility.IsImproving = Ret.GetImproving.IsImproving;
-        If (Search_Futility.IsImproving == Const.Null)
-        {
-            Search_Futility.IsImproving = 0;
-        }
-        Search_Futility.LmpDepth = (((Search_Futility.Horizon + 15) - abs((Search_Futility.Horizon - 15))) / 2);
-        Search_Futility.MoveCountLimit = floor(((3 + (Search_Futility.LmpDepth * Search_Futility.LmpDepth)) / (2 - (Search_Futility.IsImproving == 1))));
+        Search_Futility.MoveCountLimit = PreLMPLimit[Search_Futility.Ply];
         Search_Futility.MoveCount = PickedLegalMovesCount[Search_Futility.Ply];
         If (Search_Futility.MoveCount > (Search_Futility.MoveCountLimit - 8))
         {
@@ -18278,16 +18363,6 @@ Define Search_GetReduction(string Horizon)(string Ply)(bool Cutnode) (warp=true)
                 Search_GetReduction.StatScore = (2.047 * HistoryCaptureScores[((((PieceIdxLookup[abs(SourcePieces[Ply])] - 1) * (6 * 64)) + (((PieceIdxLookup[abs(TargetPieces[Ply])] - 1) * 64) + floor((Search_GetReduction.Move - (100 * floor((Search_GetReduction.Move / 100))))))) + ((6 * (6 * 64)) * (SourcePieces[Ply] < 0)))]);
             }
         }
-        Search_GetReduction.IsHashTactical = 0;
-        If (Not ((NodeTTMove[Ply] == Const.Null)))
-        {
-            Search_GetReduction.HashMove = NodeTTMove[Ply];
-            Search_GetReduction.HashTo = floor((Search_GetReduction.HashMove - (100 * floor((Search_GetReduction.HashMove / 100)))));
-            If ((floor((Search_GetReduction.HashMove / 100)) > 0) And ((Not ((Search_GetReduction.HashMove == floor(Search_GetReduction.HashMove)))) Or ((Not ((Board[Search_GetReduction.HashTo] == 0))) And (Not ((Search_GetReduction.HashTo == (Search_GetReduction.Move - (100 * floor((Search_GetReduction.Move / 100))))))))))
-            {
-                Search_GetReduction.IsHashTactical = 1;
-            }
-        }
         Search_GetReduction.Reduction1024 = (1240 + ((393.8 * ln(Horizon)) * ln(Search_GetReduction.MoveCount)));
         Search_GetReduction.Reduction1024 = ((Search_GetReduction.Reduction1024 + (987 * (IsPvNode[Ply] == 0))) + (613 * (Search_GetReduction.IsImproving == 0)));
         If (IsTTPv[Ply] == 1)
@@ -18300,7 +18375,7 @@ Define Search_GetReduction(string Horizon)(string Ply)(bool Cutnode) (warp=true)
         }
         Search_GetReduction.Reduction1024 = ((Search_GetReduction.Reduction1024 - (Search_GetReduction.StatScore / 16.618)) + (1601 * (SPCutnode[Ply] == 1)));
         Search_GetReduction.Reduction1024 = (Search_GetReduction.Reduction1024 - (775 * ((Search_GetReduction.Move == KillerMoves[((Ply * 2) - 1)]) Or (Search_GetReduction.Move == KillerMoves[(Ply * 2)]))));
-        Search_GetReduction.Reduction1024 = (((Search_GetReduction.Reduction1024 + (999 * Search_GetReduction.IsHashTactical)) + (384 * SPAlphaRaises[Ply])) - floor(((SPComplexity[Ply] * 448) / 262144)));
+        Search_GetReduction.Reduction1024 = (((Search_GetReduction.Reduction1024 + (999 * NodeTTIsTactical[Ply])) + (384 * SPAlphaRaises[Ply])) - floor(((SPComplexity[Ply] * 448) / 262144)));
         Search_GetReduction.Reduction1024 = (Search_GetReduction.Reduction1024 - (1361 * (PutsInCheck[Ply] == 1)));
         Search_GetReduction.Ratio = (Search_GetReduction.Reduction1024 / 1024);
         Search_GetReduction.Plies = ((((Search_GetReduction.Ratio > 0) - (Search_GetReduction.Ratio < 0)) * floor(abs(Search_GetReduction.Ratio))) - 1);
@@ -18315,86 +18390,6 @@ Define Search_GetReduction(string Horizon)(string Ply)(bool Cutnode) (warp=true)
         }
         Ret.Search_GetReduction.Reduction = Search_GetReduction.Plies;
         List.ReplaceItem(ReductionBase, Ply, Search_GetReduction.Plies);
-    }
-}
-
-Define Search_GetReduction1024(string Horizon)(string Ply)(bool Cutnode) (warp=true)
-{
-    Call //("Late move reduction in 1/1024 ply (1024 = 1 ply): positive = search shallower; Search_GetReduction turns it into whole plies");
-    Search_GetReduction1024.Horizon = (Horizon + 0);
-    Search_GetReduction1024.Ply = (Ply + 0);
-    Ret.Search_GetReduction1024.IsApplicable = 0;
-    Ret.Search_GetReduction1024.Reduction = 0;
-    If (Search_GetReduction1024.Horizon > 1)
-    {
-        Search_GetReduction1024.MoveCount = PickedLegalMovesCount[Search_GetReduction1024.Ply];
-        Search_GetReduction1024.MinMoveCount = (2 + (Search_GetReduction1024.Ply == 1));
-        If (Not ((Search_GetReduction1024.MoveCount < Search_GetReduction1024.MinMoveCount)))
-        {
-            Ret.Search_GetReduction1024.IsApplicable = 1;
-            Search_GetReduction1024.Source = SourcePieces[Search_GetReduction1024.Ply];
-            Search_GetReduction1024.Target = TargetPieces[Search_GetReduction1024.Ply];
-            Search_GetReduction1024.IsCaptureOrPromotion = (0 + ((Not ((Search_GetReduction1024.Target == 0))) Or (Not ((PromotionPieces[Search_GetReduction1024.Ply] == 0)))));
-            Search_GetReduction1024.LogProduct = (ln((((Search_GetReduction1024.Horizon + 255) - abs((Search_GetReduction1024.Horizon - 255))) / 2)) * ln((((Search_GetReduction1024.MoveCount + 255) - abs((Search_GetReduction1024.MoveCount - 255))) / 2)));
-            If (Search_GetReduction1024.IsCaptureOrPromotion == 1)
-            {
-                Ret.Search_GetReduction1024.Reduction = floor((1024 * (-0.1 + (Search_GetReduction1024.LogProduct / 2.49))));
-            }
-            Else
-            {
-                Ret.Search_GetReduction1024.Reduction = floor((1024 * (0.78 + (Search_GetReduction1024.LogProduct / 2.36))));
-            }
-            Ret.Search_GetReduction1024.Reduction = (Ret.Search_GetReduction1024.Reduction + -37);
-            If (IsPvNode[Search_GetReduction1024.Ply] == 0)
-            {
-                Ret.Search_GetReduction1024.Reduction = (Ret.Search_GetReduction1024.Reduction + 1069);
-            }
-            Search_GetReduction1024.IsTTPv = IsTTPv[Search_GetReduction1024.Ply];
-            If (Search_GetReduction1024.IsTTPv == 1)
-            {
-                Ret.Search_GetReduction1024.Reduction = (Ret.Search_GetReduction1024.Reduction - 1146);
-            }
-            If (Search_GetReduction1024.IsCaptureOrPromotion == 0)
-            {
-                Call GetStats(Search_GetReduction1024.Source)(AppliedMove[Search_GetReduction1024.Ply])(Search_GetReduction1024.Ply);
-                Search_GetReduction1024.StatScore = floor((((825 * floor(((Ret.GetStats.MainScore * 16334) / 7183))) + floor(((((((1123 * (Ret.GetStats.Cont1Score * (Not ((Ret.GetStats.Cont1Score == -1))))) + (1209 * Ret.GetStats.Cont2Score)) + (604 * Ret.GetStats.Cont4Score)) + (343 * Ret.GetStats.Cont6Score)) * 16443) / 29952))) / 1024));
-                Ret.Search_GetReduction1024.Reduction = (Ret.Search_GetReduction1024.Reduction - floor(((Search_GetReduction1024.StatScore * 447) / 4096)));
-            }
-            Else
-            {
-                Search_GetReduction1024.StatScore = 0;
-                If (Not ((Search_GetReduction1024.Target == 0)))
-                {
-                    Search_GetReduction1024.Move = AppliedMove[Search_GetReduction1024.Ply];
-                    Search_GetReduction1024.StatScore = floor(((HistoryCaptureScores[((((PieceIdxLookup[abs(Search_GetReduction1024.Source)] - 1) * (6 * 64)) + (((PieceIdxLookup[abs(Search_GetReduction1024.Target)] - 1) * 64) + (Search_GetReduction1024.Move - (100 * floor((Search_GetReduction1024.Move / 100)))))) + ((6 * (6 * 64)) * (Search_GetReduction1024.Source < 0)))] * 16287) / 10692));
-                }
-                Ret.Search_GetReduction1024.Reduction = (Ret.Search_GetReduction1024.Reduction - floor(((Search_GetReduction1024.StatScore * 423) / 4096)));
-            }
-            Call GetImproving(Search_GetReduction1024.Ply);
-            If (Not (((Not ((Ret.GetImproving.IsImproving == Const.Null))) And (Ret.GetImproving.IsImproving == 0))))
-            {
-                Ret.Search_GetReduction1024.Reduction = (Ret.Search_GetReduction1024.Reduction - 1242);
-            }
-            If (PutsInCheck[Search_GetReduction1024.Ply] == 1)
-            {
-                Ret.Search_GetReduction1024.Reduction = (Ret.Search_GetReduction1024.Reduction - 852);
-            }
-            If ((Search_GetReduction1024.IsTTPv == 1) And ((NodeTTHit[Search_GetReduction1024.Ply] == 1) And ((Not ((NodeTTScore[Search_GetReduction1024.Ply] == Const.Null))) And (Not ((NodeTTScore[Search_GetReduction1024.Ply] > Alphas[Search_GetReduction1024.Ply]))))))
-            {
-                Ret.Search_GetReduction1024.Reduction = (Ret.Search_GetReduction1024.Reduction + 1054);
-            }
-            Search_GetReduction1024.HashMove = NodeTTMove[Search_GetReduction1024.Ply];
-            If (Not (((Search_GetReduction1024.HashMove + 0) == (Const.Null + 0))))
-            {
-                Search_GetReduction1024.HashTo = (Search_GetReduction1024.HashMove - (100 * floor((Search_GetReduction1024.HashMove / 100))));
-                If (Not (((floor((Search_GetReduction1024.HashMove / 100)) == 0) Or ((((Board[Search_GetReduction1024.HashTo] == 0) Or (Search_GetReduction1024.HashTo == floor((AppliedMove[Search_GetReduction1024.Ply] % 100)))) And (Not ((TargetPiecesIdx[Search_GetReduction1024.Ply] == Search_GetReduction1024.HashTo)))) And (Search_GetReduction1024.HashMove == floor(Search_GetReduction1024.HashMove))))))
-                {
-                    Ret.Search_GetReduction1024.Reduction = (Ret.Search_GetReduction1024.Reduction + 1081);
-                }
-            }
-            Ret.Search_GetReduction1024.Reduction = (Ret.Search_GetReduction1024.Reduction - (Search_GetReduction1024.MoveCount * 42));
-            Ret.Search_GetReduction1024.Reduction = ((Ret.Search_GetReduction1024.Reduction + (597 * SPAlphaRaises[Search_GetReduction1024.Ply])) - floor(((SPComplexity[Search_GetReduction1024.Ply] * 480) / 262144)));
-        }
     }
 }
 
@@ -18955,6 +18950,11 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     List.ReplaceItem(PickedLegalMovesCountQuiet, Search_Main.Ply, 0);
     List.ReplaceItem(PickedLegalMovesCount, Search_Main.Ply, 0);
     Call PrepareCheckInfo(Search_Main.Ply);
+    If (Not (Quiescence))
+    {
+        Call IsQuietMove(NodeTTMove[Search_Main.Ply]);
+        List.ReplaceItem(NodeTTIsTactical, Search_Main.Ply, (0 + ((Not ((NodeTTMove[Search_Main.Ply] == Const.Null))) And (Ret.IsQuietMove.IsQuiet == 0))));
+    }
     If (Search_Main.Ply == 1)
     {
         Call CalcBoardAttackedOnDemand(Search_Main.Ply)((1 == 0))((1 == 1))(99);
@@ -20460,6 +20460,17 @@ Define StoreExternalBoard (warp=true)
     }
 }
 
+Define StoreScreenBoard (warp=true)
+{
+    List.DeleteAll(GoK_ScreenBoard);
+    StoreScreenBoard.SqIdx = 1;
+    Repeat (64)
+    {
+        List.Add(GoK_ScreenBoard, Board[GoK_ScreenIdx[StoreScreenBoard.SqIdx]]);
+        StoreScreenBoard.SqIdx += 1;
+    }
+}
+
 Define TaperedEval.GetScalar(string Mg)(string Eg)(string Phase) (warp=true)
 {
     TaperedEval.GetScalar.Val = (((Mg * Phase) + (Eg * (128 - Phase))) / 128);
@@ -20772,7 +20783,7 @@ Define TTProbeNode(string BoardHash)(string Ply) (warp=true)
             TTProbeNode.AbsScore = abs(Ret.TTProbeNode.Score);
             If (TTProbeNode.AbsScore > Const.AbsMinCheckmateEval)
             {
-                If (((100000 - TTProbeNode.AbsScore) - TTProbeNode.HistoryPly) > (99 - TTProbeNode.HalfmoveClock))
+                If (((100000 - TTProbeNode.AbsScore) - TTProbeNode.HistoryPly) > (100 - TTProbeNode.HalfmoveClock))
                 {
                     Ret.TTProbeNode.Score = ((Const.AbsMinCheckmateEval - 1) * ((Ret.TTProbeNode.Score > 0) - (Ret.TTProbeNode.Score < 0)));
                 }
