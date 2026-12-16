@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4209 (15.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4243 (16.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -835,9 +835,7 @@ WhenBroadcastReceived(startgame)
     Glob.Game.IsExecutionRunning = 0;
     Glob.Game.IsPlayerBlack = GoK_IsPlayerBlack;
     Call EnterExecution;
-    Looks.Show();
-    Looks.Say("Initializing engine, please wait...");
-    Control.Wait(0.1);
+    Call InitUI;
     Call InitEngine;
     Call InitGame;
     Call DrawBoardAndWait;
@@ -3019,8 +3017,6 @@ Define DrawBoardAndWait (warp=false)
     {
         GoK_ProgressValue = 0;
         Event.BroadcastAndWait("drawboard");
-        Event.BroadcastAndWait("progressvaluechanged");
-        Event.BroadcastAndWait("evaluationvaluechanged");
     }
 }
 
@@ -13470,6 +13466,17 @@ Define InitTestSuite (warp=true)
     Call AddTestCase("rnb1k2r/1ppnqppp/p3p3/3pP3/3P1P2/2N2N2/PPP3PP/R2QKB1R b KQkq - 1 8")("c7c5")("")("")("")("");
 }
 
+Define InitUI (warp=false)
+{
+    GoK_ProgressValue = 0;
+    GoK_EvaluationValue = 0;
+    Looks.Show();
+    Looks.Say("Initializing engine, please wait...");
+    Event.Broadcast("progressvaluechanged");
+    Event.Broadcast("evaluationvaluechanged");
+    Event.BroadcastAndWait("UI_Init");
+}
+
 Define IsCastlingPathSafe(string Move)(string Ply) (warp=true)
 {
     Call //("Castling only when the king's start, passed and target squares are unattacked (FirstIdx = the lowest of the three); computes the attack tables of the ply if needed");
@@ -15060,30 +15067,31 @@ Define OnEvaluationChanged(string Eval) (warp=false)
     {
         Stop(this script);
     }
+    OnEvaluationChanged.ClampedEval = 0;
     If (Glob.Config.Level > 2)
     {
         If (Eval > 1000)
         {
-            GoK_EvaluationValue = 100;
+            OnEvaluationChanged.ClampedEval = 100;
         }
         Else
         {
             If (Eval < -1000)
             {
-                GoK_EvaluationValue = -100;
+                OnEvaluationChanged.ClampedEval = -100;
             }
             Else
             {
-                GoK_EvaluationValue = (Eval / 10);
+                OnEvaluationChanged.ClampedEval = (Eval / 10);
             }
         }
     }
-    Else
+    If (Not ((GoK_EvaluationValue == OnEvaluationChanged.ClampedEval)))
     {
-        GoK_EvaluationValue = 0;
+        GoK_EvaluationValue = OnEvaluationChanged.ClampedEval;
+        Event.Broadcast("evaluationvaluechanged");
+        Control.Wait(0);
     }
-    Event.Broadcast("evaluationvaluechanged");
-    Control.Wait(0);
 }
 
 Define OnProgressChanged(string Progress) (warp=false)
@@ -15092,16 +15100,21 @@ Define OnProgressChanged(string Progress) (warp=false)
     {
         Stop(this script);
     }
-    If (Progress < 100)
+    OnProgressChanged.Percent = Operator.Round(Progress);
+    If (OnProgressChanged.Percent > 100)
     {
-        GoK_ProgressValue = Progress;
+        OnProgressChanged.Percent = 100;
     }
-    Else
+    If (OnProgressChanged.Percent < 0)
     {
-        GoK_ProgressValue = 100;
+        OnProgressChanged.Percent = 0;
     }
-    Event.Broadcast("progressvaluechanged");
-    Control.Wait(0);
+    If (OnProgressChanged.Percent > GoK_ProgressValue)
+    {
+        GoK_ProgressValue = OnProgressChanged.Percent;
+        Event.Broadcast("progressvaluechanged");
+        Control.Wait(0);
+    }
 }
 
 Define OnRestart (warp=true)
