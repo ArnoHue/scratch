@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4243 (16.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4299 (19.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -4003,11 +4003,15 @@ Define ExecuteEngineMoveImpl (warp=false)
         Control.Wait(0);
         Call SearchWrp.Main;
         ExecuteEngineMoveImpl.Move = Ret.SearchWrp.Main.Move;
+        ExecuteEngineMoveImpl.Eval = Ret.SearchWrp.Main.Eval;
         If (ExecuteEngineMoveImpl.IsRandomMove == 1)
         {
             Call GetRandomMove(ExecuteEngineMoveImpl.Move);
             ExecuteEngineMoveImpl.Move = Ret.GetRandomMove.Move;
+            Call GetMoveEval(ExecuteEngineMoveImpl.Move);
+            ExecuteEngineMoveImpl.Eval = Ret.GetMoveEval.Eval;
         }
+        Call OnEvaluationChanged(ExecuteEngineMoveImpl.Eval);
     }
     Call OnProgressChanged(100);
     Control.Wait(0);
@@ -4946,6 +4950,30 @@ Define GetImproving(string Ply) (warp=true)
     Ret.GetImproving.IsImproving = Improving[Ply];
 }
 
+Define GetMoveEval(string Move) (warp=true)
+{
+    List.DeleteAll(RootExcludedMoves);
+    Call GenerateMovesPublic(1);
+    GetMoveEval.MoveIdx = 1;
+    Repeat (List.Length(Moves1))
+    {
+        If (Not ((Moves1[GetMoveEval.MoveIdx] == Move)))
+        {
+            List.Add(RootExcludedMoves, Moves1[GetMoveEval.MoveIdx]);
+        }
+        GetMoveEval.MoveIdx += 1;
+    }
+    Call ResetSearchState;
+    Glob.Search.ThinkTimeStart = (Sensing.DaysSince2000() * 86400);
+    Call Search(-100000)(100000)(Glob.Search.IterationIdx)(1)((1 == 0));
+    List.DeleteAll(RootExcludedMoves);
+    Ret.GetMoveEval.Eval = Const.Null;
+    If (Glob.Search.IsTimeout == 0)
+    {
+        Ret.GetMoveEval.Eval = Ret.Search.Eval;
+    }
+}
+
 Define GetMoveNotation(num Move) (warp=true)
 {
     Call GetPhysicalMove(Move);
@@ -5544,22 +5572,34 @@ Define GetStats(string SourcePieceParam)(string Move)(string Ply) (warp=true)
     {
         GetStats.ContBase = PlyContinuationBaseIdx[GetStats.Ply];
         GetStats.SourcePieceToKey = (((PieceIdxLookup[abs(GetStats.SourcePiece)] - 1) * 64) + GetStats.To);
-        GetStats.PrevMove = AppliedMove[(GetStats.Ply - 1)];
-        If ((GetStats.Ply > 1) And (Not ((((GetStats.PrevMove + 0) == (Const.Null + 0)) Or ((GetStats.PrevMove + 0) == 0)))))
+        If (GetStats.Ply > 1)
         {
-            Ret.GetStats.Cont1Score = HistoryContinuation[(GetStats.ContBase + (PlyContKey[(GetStats.Ply - 1)] + GetStats.PieceToKey))];
+            GetStats.PrevMove = AppliedMove[(GetStats.Ply - 1)];
+            If (Not ((((GetStats.PrevMove + 0) == (Const.Null + 0)) Or ((GetStats.PrevMove + 0) == 0))))
+            {
+                Ret.GetStats.Cont1Score = HistoryContinuation[(GetStats.ContBase + (PlyContKey[(GetStats.Ply - 1)] + GetStats.PieceToKey))];
+            }
         }
-        If ((GetStats.Ply > 2) And (Not (((AppliedMove[(GetStats.Ply - 2)] + 0) == 0))))
+        If (GetStats.Ply > 2)
         {
-            Ret.GetStats.Cont2Score = HistoryContinuation2[(GetStats.ContBase + (PlyContKey[(GetStats.Ply - 2)] + GetStats.SourcePieceToKey))];
+            If (Not (((AppliedMove[(GetStats.Ply - 2)] + 0) == 0)))
+            {
+                Ret.GetStats.Cont2Score = HistoryContinuation2[(GetStats.ContBase + (PlyContKey[(GetStats.Ply - 2)] + GetStats.SourcePieceToKey))];
+            }
         }
-        If ((GetStats.Ply > 4) And (Not (((AppliedMove[(GetStats.Ply - 4)] + 0) == 0))))
+        If (GetStats.Ply > 4)
         {
-            Ret.GetStats.Cont4Score = HistoryContinuation2[(GetStats.ContBase + (PlyContKey[(GetStats.Ply - 4)] + GetStats.SourcePieceToKey))];
+            If (Not (((AppliedMove[(GetStats.Ply - 4)] + 0) == 0)))
+            {
+                Ret.GetStats.Cont4Score = HistoryContinuation2[(GetStats.ContBase + (PlyContKey[(GetStats.Ply - 4)] + GetStats.SourcePieceToKey))];
+            }
         }
-        If ((GetStats.Ply > 6) And (Not (((AppliedMove[(GetStats.Ply - 6)] + 0) == 0))))
+        If (GetStats.Ply > 6)
         {
-            Ret.GetStats.Cont6Score = HistoryContinuation2[(GetStats.ContBase + (PlyContKey[(GetStats.Ply - 6)] + GetStats.SourcePieceToKey))];
+            If (Not (((AppliedMove[(GetStats.Ply - 6)] + 0) == 0)))
+            {
+                Ret.GetStats.Cont6Score = HistoryContinuation2[(GetStats.ContBase + (PlyContKey[(GetStats.Ply - 6)] + GetStats.SourcePieceToKey))];
+            }
         }
     }
 }
@@ -9708,11 +9748,14 @@ Define MoveScore(string SourcePieceParam)(string TargetPieceParam)(string FromId
                 MoveScore.ContMoveScore = 0;
                 If ((Glob.Config.IsScratch3 + 0) == 0)
                 {
-                    MoveScore.PrevMove = AppliedMove[(MoveScore.Ply - 1)];
-                    If ((MoveScore.Ply > 1) And (Not ((((MoveScore.PrevMove + 0) == (Const.Null + 0)) Or ((MoveScore.PrevMove + 0) == 0)))))
+                    If (MoveScore.Ply > 1)
                     {
-                        MoveScore.ContHistIdx = (((((PieceIdxLookup[abs(SourcePieces[(MoveScore.Ply - 1)])] - 1) * 64) + floor((MoveScore.PrevMove % 100))) * 389) + (((PieceIdxLookup[abs(MoveScore.SourcePieceParam)] - 1) * 64) + MoveScore.ToIdx));
-                        MoveScore.ContMoveScore = (2 * HistoryContinuation[(PlyContinuationBaseIdx[MoveScore.Ply] + MoveScore.ContHistIdx)]);
+                        MoveScore.PrevMove = AppliedMove[(MoveScore.Ply - 1)];
+                        If (Not ((((MoveScore.PrevMove + 0) == (Const.Null + 0)) Or ((MoveScore.PrevMove + 0) == 0))))
+                        {
+                            MoveScore.ContHistIdx = (((((PieceIdxLookup[abs(SourcePieces[(MoveScore.Ply - 1)])] - 1) * 64) + floor((MoveScore.PrevMove % 100))) * 389) + (((PieceIdxLookup[abs(MoveScore.SourcePieceParam)] - 1) * 64) + MoveScore.ToIdx));
+                            MoveScore.ContMoveScore = (2 * HistoryContinuation[(PlyContinuationBaseIdx[MoveScore.Ply] + MoveScore.ContHistIdx)]);
+                        }
                     }
                 }
                 MoveScore.HistIdx = ((PlyHistoryBaseIdx[MoveScore.Ply] + ((MoveScore.FromIdx * 64) + MoveScore.ToIdx)) + ((8400 * (BoardAttackedCalculated[MoveScore.Ply] == 1)) * ((2 * ((MoveScore.FromIdx > 0) And ((MoveScore.FromIdx < 65) And (PersistedBoardAttackedSnapshot[(((MoveScore.Ply - 1) * Const.SnapshotPlyStride) + MoveScore.FromIdx)] > 0)))) + ((MoveScore.ToIdx > 0) And ((MoveScore.ToIdx < 65) And (PersistedBoardAttackedSnapshot[(((MoveScore.Ply - 1) * Const.SnapshotPlyStride) + MoveScore.ToIdx)] > 0))))));
@@ -10678,7 +10721,14 @@ Define PickMove(string Ply)(bool Quiescence)(bool UpdateNNUE) (warp=true)
         }
         If (Not (((PickMove.Move + 0) == (Const.Null + 0))))
         {
-            If (Board[(floor(PickMove.Move) - (100 * floor((PickMove.Move / 100))))] == 0)
+            If (PickMove.Move > 99)
+            {
+                If (Board[(floor(PickMove.Move) - (100 * floor((PickMove.Move / 100))))] == 0)
+                {
+                    Call CalcBoardAttackedOnDemand(PickMove.Ply)(Quiescence)((1 == 0))(99);
+                }
+            }
+            Else
             {
                 Call CalcBoardAttackedOnDemand(PickMove.Ply)(Quiescence)((1 == 0))(99);
             }
@@ -10806,7 +10856,6 @@ Define PickMove.Iterate(string Ply)(string NextPhase)(bool UpdateNNUE) (warp=tru
     PickMove.Iterate.Base = ((PickMove.Iterate.Ply - 1) * Const.MaxMovesPerGeneration);
     PickMove.Iterate.Phase = PickPhase[PickMove.Iterate.Ply];
     PickMove.Iterate.IsQS = Quiescence[PickMove.Iterate.Ply];
-    PickMove.Iterate.LMPLimit = PreLMPLimit[PickMove.Iterate.Ply];
     PickMove.Iterate.SearchEval = SearchEval[PickMove.Iterate.Ply];
     PickMove.Iterate.SEEPly = (PickMove.Iterate.Ply + 2);
     If ((PickMove.Iterate.Phase + 0) == (Const.PickPhase7PickRemaining + 0))
@@ -10891,75 +10940,12 @@ Define PickMove.Iterate(string Ply)(string NextPhase)(bool UpdateNNUE) (warp=tru
                     List.ReplaceItem(PickedPseudoLegalMoves, PickMove.Iterate.PickedSlot, PickMove.Iterate.Move);
                     List.ReplaceItem(PickedPseudoLegalMovesScore, PickMove.Iterate.PickedSlot, MovesScore[PickMove.Iterate.Slot]);
                     List.ReplaceItem(PickedPseudoLegalMovesCount, PickMove.Iterate.Ply, PickMove.Iterate.PickedIdx);
-                    PickMove.Iterate.IsLateSkip = 0;
-                    If ((((PickMove.Iterate.IsQS + 0) == 0) And (Not (((PickMove.Iterate.LMPLimit + 0) == (Const.Null + 0))))) And ((PickMove.Iterate.From > 0) And (Not ((PickMove.Iterate.IsPromotion == 1)))))
+                    Call ApplyMove(PickMove.Iterate.Ply)(UpdateNNUE);
+                    Call IsMoveLegalFast(PickMove.Iterate.Ply);
+                    If (Ret.IsMoveLegalFast.IsLegal == 1)
                     {
-                        If (((PickMove.Iterate.Victim + 0) == 0) And (Not ((((abs(PickMove.Iterate.Piece) + 0) == (GoK_BlackPawn + 0)) And (Not (((IdxToFile[PickMove.Iterate.From] + 0) == (IdxToFile[PickMove.Iterate.To] + 0))))))))
-                        {
-                            If (SPSkipQuiets[PickMove.Iterate.Ply] == 1)
-                            {
-                                PickMove.Iterate.IsLateSkip = 1;
-                            }
-                            Else
-                            {
-                                PickMove.Iterate.MoveNumber = (PickedLegalMovesCount[PickMove.Iterate.Ply] + 1);
-                                If (((Not (((PickMove.Iterate.SearchEval + 0) == (Const.Null + 0)))) And (PickMove.Iterate.SearchEval > (0 - Const.AbsMinCheckmateEval))) And (PickMove.Iterate.MoveNumber > (PickMove.Iterate.LMPLimit - 8)))
-                                {
-                                    Call GetStats(PickMove.Iterate.Piece)(PickMove.Iterate.Move)(PickMove.Iterate.Ply);
-                                    PickMove.Iterate.HistoryScore = floor((((950 * floor(((Ret.GetStats.MainScore * 16334) / 7183))) + floor(((((((1082 * (Ret.GetStats.Cont1Score + (Ret.GetStats.Cont1Score == -1))) + (1092 * Ret.GetStats.Cont2Score)) + (689 * Ret.GetStats.Cont4Score)) + (292 * Ret.GetStats.Cont6Score)) * 16443) / 29952))) / 1024));
-                                    If (PickMove.Iterate.MoveNumber > (PickMove.Iterate.LMPLimit + floor(((PickMove.Iterate.HistoryScore * 985) / 8388608))))
-                                    {
-                                        PickMove.Iterate.IsLateSkip = 1;
-                                        List.ReplaceItem(SPSkipQuiets, PickMove.Iterate.Ply, 1);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    If ((PickMove.Iterate.IsLateSkip == 1) And (PickMove.Iterate.IsQS == 0))
-                    {
-                        If (PickMove.Iterate.Piece > 0)
-                        {
-                            PickMove.Iterate.KingIdx = Glob.Board.OppKingIdx;
-                        }
-                        Else
-                        {
-                            PickMove.Iterate.KingIdx = Glob.Board.OwnKingIdx;
-                        }
-                        Call IsReachableForAttack(PickMove.Iterate.Piece)(PickMove.Iterate.To)(PickMove.Iterate.KingIdx);
-                        If (Ret.IsReachableForAttack.IsReachable == 1)
-                        {
-                            PickMove.Iterate.IsLateSkip = 0;
-                        }
-                        Else
-                        {
-                            PickMove.Iterate.CheckSlot = ((PickMove.Iterate.Ply - 1) * Const.CheckInfoPlyStride);
-                            Repeat (DiscoveryCount[PickMove.Iterate.Ply])
-                            {
-                                PickMove.Iterate.CheckSlot += 1;
-                                If (DiscoverySq[PickMove.Iterate.CheckSlot] == PickMove.Iterate.From)
-                                {
-                                    If (Not ((abs(MovePathStepInc[((PickMove.Iterate.From * 100) + PickMove.Iterate.To)]) == DiscoveryRay[PickMove.Iterate.CheckSlot])))
-                                    {
-                                        PickMove.Iterate.IsLateSkip = 0;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    If (PickMove.Iterate.IsLateSkip == 1)
-                    {
+                        Call RevertMove(PickMove.Iterate.Ply);
                         PickMove.Iterate.Skip = 1;
-                    }
-                    Else
-                    {
-                        Call ApplyMove(PickMove.Iterate.Ply)(UpdateNNUE);
-                        Call IsMoveLegalFast(PickMove.Iterate.Ply);
-                        If (Ret.IsMoveLegalFast.IsLegal == 1)
-                        {
-                            Call RevertMove(PickMove.Iterate.Ply);
-                            PickMove.Iterate.Skip = 1;
-                        }
                     }
                 }
             }
@@ -12323,7 +12309,10 @@ Define SearchWrp (warp=false)
                 }
                 If (Not ((Glob.Search.IterationBestMove == Const.Null)))
                 {
-                    Call OnEvaluationChanged(Glob.Search.BestMoveEval);
+                    If (List.Length(RootLineMoves) == 0)
+                    {
+                        Call OnEvaluationChanged(Glob.Search.BestMoveEval);
+                    }
                     If (Glob.Search.IterationBestMove == GoK_BlackKingsideCastling)
                     {
                         Stg_BestMoveFromIdx = GoK_ScreenIdx[5];
@@ -12686,6 +12675,7 @@ Define SearchWrp.Main (warp=false)
 {
     Call SearchWrp;
     Ret.SearchWrp.Main.Move = Ret.SearchWrp.Move;
+    Ret.SearchWrp.Main.Eval = Glob.Search.BestMoveEval;
     If (List.Length(RootLineMoves) > 0)
     {
         SearchWrp.Main.TopScore = RootLineEvals[1];
@@ -12712,6 +12702,7 @@ Define SearchWrp.Main (warp=false)
             {
                 SearchWrp.Main.MaxScore = (RootLineEvals[SearchWrp.Main.LineIdx] + SearchWrp.Main.Push);
                 Ret.SearchWrp.Main.Move = RootLineMoves[SearchWrp.Main.LineIdx];
+                Ret.SearchWrp.Main.Eval = RootLineEvals[SearchWrp.Main.LineIdx];
             }
             SearchWrp.Main.LineIdx += 1;
         }
@@ -14301,7 +14292,7 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                     If (Not ((TargetPieces[(Search_Main.Ply - 1)] == 0)))
                     {
                         Search_Main.PrevPiece = SourcePieces[(Search_Main.Ply - 1)];
-                        Search_Main.CaptureHistoryIdx = ((((PieceIdxLookup[abs(Search_Main.PrevPiece)] - 1) * 384) + (((PieceIdxLookup[abs(TargetPieces[(Search_Main.Ply - 1)])] - 1) * 64) + (Search_Main.PrevMove - (100 * floor((Search_Main.PrevMove / 100)))))) + (2304 * (Search_Main.PrevPiece < 0)));
+                        Search_Main.CaptureHistoryIdx = ((((PieceIdxLookup[abs(Search_Main.PrevPiece)] - 1) * 384) + (((PieceIdxLookup[abs(TargetPieces[(Search_Main.Ply - 1)])] - 1) * 64) + (floor(Search_Main.PrevMove) - (100 * floor((Search_Main.PrevMove / 100)))))) + (2304 * (Search_Main.PrevPiece < 0)));
                         Search_Main.History = HistoryCaptureScores[Search_Main.CaptureHistoryIdx];
                         List.ReplaceItem(HistoryCaptureScores, Search_Main.CaptureHistoryIdx, (Search_Main.History + (38 - floor(((Search_Main.History * 38) / 10692)))));
                     }
@@ -14557,7 +14548,17 @@ Define Search_Razoring(string Horizon)(string Ply)(bool Quiescence) (warp=true)
             If (abs(Alphas[Ply]) < 1150)
             {
                 Search_Razoring.HashMove = NodeTTMove[Ply];
-                If ((((Search_Razoring.HashMove + 0) == (Const.Null + 0)) Or (Not (((floor((Search_Razoring.HashMove / 100)) == 0) Or ((Board[(Search_Razoring.HashMove - (100 * floor((Search_Razoring.HashMove / 100))))] == 0) And (Search_Razoring.HashMove == floor(Search_Razoring.HashMove))))))) And (Not (((StaticEval[Ply] + Search_Razoring.Margin) > Alphas[Ply]))))
+                If (Not (((Search_Razoring.HashMove + 0) == (Const.Null + 0))))
+                {
+                    If (Search_Razoring.HashMove > 99)
+                    {
+                        If (Not (((Board[(floor(Search_Razoring.HashMove) - (100 * floor((Search_Razoring.HashMove / 100))))] == 0) And (Search_Razoring.HashMove == floor(Search_Razoring.HashMove)))))
+                        {
+                            Search_Razoring.HashMove = Const.Null;
+                        }
+                    }
+                }
+                If (((Search_Razoring.HashMove + 0) == (Const.Null + 0)) And (Not (((StaticEval[Ply] + Search_Razoring.Margin) > Alphas[Ply]))))
                 {
                     If (Glob.Profile.Mode > Const.ProfilerMode.Off)
                     {
@@ -16132,7 +16133,10 @@ Define UpdateStats(string Ply)(string Depth)(string Slope)(string Offset)(string
     UpdateStats.Bonus = (UpdateStats.Bonus * (1 - (2 * Malus)));
     UpdateStats.From = floor((Move / 100));
     UpdateStats.To = (floor(Move) - (100 * UpdateStats.From));
-    UpdateStats.MovedPiece = Board[UpdateStats.From];
+    If (UpdateStats.From > 0)
+    {
+        UpdateStats.MovedPiece = Board[UpdateStats.From];
+    }
     Call //("Each table: scaled bonus = trunc(bonus * weight), entry h += scaled bonus - h * |scaled bonus| / limit (gravity, keeps h within +-limit)");
     If IsQuiet
     {
@@ -16170,41 +16174,53 @@ Define UpdateStats(string Ply)(string Depth)(string Slope)(string Offset)(string
                 UpdateStats.MovedPieceKey = (((PieceIdxLookup[abs(UpdateStats.MovedPiece)] - 1) * 64) + UpdateStats.To);
             }
             UpdateStats.ContBase = PlyContinuationBaseIdx[Ply];
-            UpdateStats.EarlierMove = AppliedMove[(Ply - 1)];
-            If ((Ply > 1) And (Not ((UpdateStats.EarlierMove == 0))))
+            If (Ply > 1)
             {
-                UpdateStats.ContIdx = (UpdateStats.ContBase + (((((PieceIdxLookup[abs(SourcePieces[(Ply - 1)])] - 1) * 64) + floor((UpdateStats.EarlierMove - (100 * floor((UpdateStats.EarlierMove / 100)))))) * 389) + UpdateStats.MovedPieceKey));
-                UpdateStats.ScaledBonus = ((UpdateStats.Bonus * 32467968) / 16837632);
-                UpdateStats.ScaledBonus = (((UpdateStats.ScaledBonus > 0) - (UpdateStats.ScaledBonus < 0)) * floor(abs(UpdateStats.ScaledBonus)));
-                UpdateStats.History = HistoryContinuation[UpdateStats.ContIdx];
-                List.ReplaceItem(HistoryContinuation, UpdateStats.ContIdx, (UpdateStats.History + (UpdateStats.ScaledBonus - floor(((UpdateStats.History * abs(UpdateStats.ScaledBonus)) / 29952)))));
+                UpdateStats.EarlierMove = AppliedMove[(Ply - 1)];
+                If (Not ((UpdateStats.EarlierMove == 0)))
+                {
+                    UpdateStats.ContIdx = (UpdateStats.ContBase + (((((PieceIdxLookup[abs(SourcePieces[(Ply - 1)])] - 1) * 64) + floor((UpdateStats.EarlierMove - (100 * floor((UpdateStats.EarlierMove / 100)))))) * 389) + UpdateStats.MovedPieceKey));
+                    UpdateStats.ScaledBonus = ((UpdateStats.Bonus * 32467968) / 16837632);
+                    UpdateStats.ScaledBonus = (((UpdateStats.ScaledBonus > 0) - (UpdateStats.ScaledBonus < 0)) * floor(abs(UpdateStats.ScaledBonus)));
+                    UpdateStats.History = HistoryContinuation[UpdateStats.ContIdx];
+                    List.ReplaceItem(HistoryContinuation, UpdateStats.ContIdx, (UpdateStats.History + (UpdateStats.ScaledBonus - floor(((UpdateStats.History * abs(UpdateStats.ScaledBonus)) / 29952)))));
+                }
             }
-            UpdateStats.EarlierMove = AppliedMove[(Ply - 2)];
-            If ((Ply > 2) And (Not ((UpdateStats.EarlierMove == 0))))
+            If (Ply > 2)
             {
-                UpdateStats.ContIdx = (UpdateStats.ContBase + (((((PieceIdxLookup[abs(SourcePieces[(Ply - 2)])] - 1) * 64) + floor((UpdateStats.EarlierMove - (100 * floor((UpdateStats.EarlierMove / 100)))))) * 389) + UpdateStats.MovedPieceKey));
-                UpdateStats.ScaledBonus = ((UpdateStats.Bonus * 34205184) / 16837632);
-                UpdateStats.ScaledBonus = (((UpdateStats.ScaledBonus > 0) - (UpdateStats.ScaledBonus < 0)) * floor(abs(UpdateStats.ScaledBonus)));
-                UpdateStats.History = HistoryContinuation2[UpdateStats.ContIdx];
-                List.ReplaceItem(HistoryContinuation2, UpdateStats.ContIdx, (UpdateStats.History + (UpdateStats.ScaledBonus - floor(((UpdateStats.History * abs(UpdateStats.ScaledBonus)) / 29952)))));
+                UpdateStats.EarlierMove = AppliedMove[(Ply - 2)];
+                If (Not ((UpdateStats.EarlierMove == 0)))
+                {
+                    UpdateStats.ContIdx = (UpdateStats.ContBase + (((((PieceIdxLookup[abs(SourcePieces[(Ply - 2)])] - 1) * 64) + floor((UpdateStats.EarlierMove - (100 * floor((UpdateStats.EarlierMove / 100)))))) * 389) + UpdateStats.MovedPieceKey));
+                    UpdateStats.ScaledBonus = ((UpdateStats.Bonus * 34205184) / 16837632);
+                    UpdateStats.ScaledBonus = (((UpdateStats.ScaledBonus > 0) - (UpdateStats.ScaledBonus < 0)) * floor(abs(UpdateStats.ScaledBonus)));
+                    UpdateStats.History = HistoryContinuation2[UpdateStats.ContIdx];
+                    List.ReplaceItem(HistoryContinuation2, UpdateStats.ContIdx, (UpdateStats.History + (UpdateStats.ScaledBonus - floor(((UpdateStats.History * abs(UpdateStats.ScaledBonus)) / 29952)))));
+                }
             }
-            UpdateStats.EarlierMove = AppliedMove[(Ply - 4)];
-            If ((Ply > 4) And (Not ((UpdateStats.EarlierMove == 0))))
+            If (Ply > 4)
             {
-                UpdateStats.ContIdx = (UpdateStats.ContBase + (((((PieceIdxLookup[abs(SourcePieces[(Ply - 4)])] - 1) * 64) + floor((UpdateStats.EarlierMove - (100 * floor((UpdateStats.EarlierMove / 100)))))) * 389) + UpdateStats.MovedPieceKey));
-                UpdateStats.ScaledBonus = ((UpdateStats.Bonus * 28514304) / 16837632);
-                UpdateStats.ScaledBonus = (((UpdateStats.ScaledBonus > 0) - (UpdateStats.ScaledBonus < 0)) * floor(abs(UpdateStats.ScaledBonus)));
-                UpdateStats.History = HistoryContinuation2[UpdateStats.ContIdx];
-                List.ReplaceItem(HistoryContinuation2, UpdateStats.ContIdx, (UpdateStats.History + (UpdateStats.ScaledBonus - floor(((UpdateStats.History * abs(UpdateStats.ScaledBonus)) / 29952)))));
+                UpdateStats.EarlierMove = AppliedMove[(Ply - 4)];
+                If (Not ((UpdateStats.EarlierMove == 0)))
+                {
+                    UpdateStats.ContIdx = (UpdateStats.ContBase + (((((PieceIdxLookup[abs(SourcePieces[(Ply - 4)])] - 1) * 64) + floor((UpdateStats.EarlierMove - (100 * floor((UpdateStats.EarlierMove / 100)))))) * 389) + UpdateStats.MovedPieceKey));
+                    UpdateStats.ScaledBonus = ((UpdateStats.Bonus * 28514304) / 16837632);
+                    UpdateStats.ScaledBonus = (((UpdateStats.ScaledBonus > 0) - (UpdateStats.ScaledBonus < 0)) * floor(abs(UpdateStats.ScaledBonus)));
+                    UpdateStats.History = HistoryContinuation2[UpdateStats.ContIdx];
+                    List.ReplaceItem(HistoryContinuation2, UpdateStats.ContIdx, (UpdateStats.History + (UpdateStats.ScaledBonus - floor(((UpdateStats.History * abs(UpdateStats.ScaledBonus)) / 29952)))));
+                }
             }
-            UpdateStats.EarlierMove = AppliedMove[(Ply - 6)];
-            If ((Ply > 6) And (Not ((UpdateStats.EarlierMove == 0))))
+            If (Ply > 6)
             {
-                UpdateStats.ContIdx = (UpdateStats.ContBase + (((((PieceIdxLookup[abs(SourcePieces[(Ply - 6)])] - 1) * 64) + floor((UpdateStats.EarlierMove - (100 * floor((UpdateStats.EarlierMove / 100)))))) * 389) + UpdateStats.MovedPieceKey));
-                UpdateStats.ScaledBonus = ((UpdateStats.Bonus * 30041856) / 16837632);
-                UpdateStats.ScaledBonus = (((UpdateStats.ScaledBonus > 0) - (UpdateStats.ScaledBonus < 0)) * floor(abs(UpdateStats.ScaledBonus)));
-                UpdateStats.History = HistoryContinuation2[UpdateStats.ContIdx];
-                List.ReplaceItem(HistoryContinuation2, UpdateStats.ContIdx, (UpdateStats.History + (UpdateStats.ScaledBonus - floor(((UpdateStats.History * abs(UpdateStats.ScaledBonus)) / 29952)))));
+                UpdateStats.EarlierMove = AppliedMove[(Ply - 6)];
+                If (Not ((UpdateStats.EarlierMove == 0)))
+                {
+                    UpdateStats.ContIdx = (UpdateStats.ContBase + (((((PieceIdxLookup[abs(SourcePieces[(Ply - 6)])] - 1) * 64) + floor((UpdateStats.EarlierMove - (100 * floor((UpdateStats.EarlierMove / 100)))))) * 389) + UpdateStats.MovedPieceKey));
+                    UpdateStats.ScaledBonus = ((UpdateStats.Bonus * 30041856) / 16837632);
+                    UpdateStats.ScaledBonus = (((UpdateStats.ScaledBonus > 0) - (UpdateStats.ScaledBonus < 0)) * floor(abs(UpdateStats.ScaledBonus)));
+                    UpdateStats.History = HistoryContinuation2[UpdateStats.ContIdx];
+                    List.ReplaceItem(HistoryContinuation2, UpdateStats.ContIdx, (UpdateStats.History + (UpdateStats.ScaledBonus - floor(((UpdateStats.History * abs(UpdateStats.ScaledBonus)) / 29952)))));
+                }
             }
         }
     }
@@ -16235,10 +16251,13 @@ Define UpdateStats(string Ply)(string Depth)(string Slope)(string Offset)(string
             List.ReplaceItem(KillerMoves, (UpdateStats.KillerIdx + 1), UpdateStats.Killer);
             List.ReplaceItem(KillerMoves, UpdateStats.KillerIdx, Move);
         }
-        If ((Ply > 1) And (Not (((AppliedMove[(Ply - 1)] + 0) == 0))))
+        If (Ply > 1)
         {
-            UpdateStats.PrevMove = AppliedMove[(Ply - 1)];
-            List.ReplaceItem(HistoryCounterMoves, (PlyCounterMoveBaseIdx[Ply] + ((PieceIdxLookup[abs(SourcePieces[(Ply - 1)])] * 100) + (UpdateStats.PrevMove - (100 * floor((UpdateStats.PrevMove / 100)))))), Move);
+            If (Not (((AppliedMove[(Ply - 1)] + 0) == 0)))
+            {
+                UpdateStats.PrevMove = AppliedMove[(Ply - 1)];
+                List.ReplaceItem(HistoryCounterMoves, (PlyCounterMoveBaseIdx[Ply] + ((PieceIdxLookup[abs(SourcePieces[(Ply - 1)])] * 100) + (floor(UpdateStats.PrevMove) - (100 * floor((UpdateStats.PrevMove / 100)))))), Move);
+            }
         }
     }
 }
