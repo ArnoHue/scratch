@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4302 (20.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4306 (20.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -15726,30 +15726,12 @@ Define PickMove.Iterate(string Ply)(string NextPhase) (warp=true)
                 List.ReplaceItem(PickedPseudoLegalMoves, PickMove.Iterate.PickedSlot, PickMove.Iterate.Move);
                 List.ReplaceItem(PickedPseudoLegalMovesScore, PickMove.Iterate.PickedSlot, MovesScore[PickMove.Iterate.Slot]);
                 List.ReplaceItem(PickedPseudoLegalMovesCount, PickMove.Iterate.Ply, PickMove.Iterate.PickedIdx);
-                PickMove.Iterate.IsLateSkip = 0;
-                If ((((PickMove.Iterate.IsQS == 1) And (CheckedState[PickMove.Iterate.Ply] == 0)) And (PickMove.Iterate.From > 0)) And ((((Not ((PickMove.Iterate.Victim == 0))) And (abs(PickMove.Iterate.Victim) < abs(PickMove.Iterate.Piece))) And (Not ((StaticEval[PickMove.Iterate.Ply] == Const.Null)))) And (PickMove.Iterate.SearchEval > (0 - Const.AbsMinCheckmateEval))))
+                Call ApplyMove(PickMove.Iterate.Ply);
+                Call IsMoveLegalFast(PickMove.Iterate.Ply);
+                If (Ret.IsMoveLegalFast.IsLegal == 1)
                 {
-                    Call ApplyLight(PickMove.Iterate.SEEPly)(PickMove.Iterate.Move);
-                    Call SEE(PickMove.Iterate.SEEPly)((Glob.Config.IsScratch3 == 0))(-96);
-                    Call RevertLight(PickMove.Iterate.SEEPly);
-                    If (Ret.SEE.Ok == 0)
-                    {
-                        PickMove.Iterate.IsLateSkip = 1;
-                    }
-                }
-                If (PickMove.Iterate.IsLateSkip == 1)
-                {
+                    Call RevertMove(PickMove.Iterate.Ply);
                     PickMove.Iterate.Skip = 1;
-                }
-                Else
-                {
-                    Call ApplyMove(PickMove.Iterate.Ply);
-                    Call IsMoveLegalFast(PickMove.Iterate.Ply);
-                    If (Ret.IsMoveLegalFast.IsLegal == 1)
-                    {
-                        Call RevertMove(PickMove.Iterate.Ply);
-                        PickMove.Iterate.Skip = 1;
-                    }
                 }
             }
         }
@@ -18125,6 +18107,15 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
     Search_Futility.Move = AppliedMove[Search_Futility.Ply];
     Search_Futility.From = floor((Search_Futility.Move / 100));
     Search_Futility.To = (Search_Futility.Move - (100 * Search_Futility.From));
+    If (((Quiescence And (CheckedState[Search_Futility.Ply] == 0)) And (Search_Futility.From > 0)) And ((((Not ((Search_Futility.Target == 0))) And (abs(Search_Futility.Target) < abs(Search_Futility.Source))) And (Not ((StaticEval[Search_Futility.Ply] == Const.Null)))) And (SearchEval[Search_Futility.Ply] > (0 - Const.AbsMinCheckmateEval))))
+    {
+        Call SEE(Search_Futility.Ply)((Glob.Config.IsScratch3 == 0))(-96);
+        If (Ret.SEE.Ok == 0)
+        {
+            Ret.Search_Futility.IsFutile = 1;
+            Stop(this script);
+        }
+    }
     Search_Futility.IsScoreKnown = (((Not (((SearchEval[Search_Futility.Ply] + 0) == (Const.Null + 0)))) And (SearchEval[Search_Futility.Ply] > (0 - Const.AbsMinCheckmateEval))) + 0);
     Search_Futility.QuietHistory = Const.Null;
     If ((((Not (Quiescence)) And (Search_Futility.Ply > 1)) And ((Search_Futility.IsScoreKnown == 1) And ((Search_Futility.Target == 0) And (Search_Futility.Promotion == 0)))) And (Search_Futility.PutsInCheck == 0))
@@ -21129,46 +21120,6 @@ Define UpdateMoveHash(string Piece)(string SourceIdx)(string TargetIdx) (warp=tr
         }
     }
     If ((UpdateMoveHash.PType == GoK_OwnRook) Or (UpdateMoveHash.PType == GoK_OwnQueen))
-    {
-        Glob.Board.MajorHash = (Glob.Board.MajorHash + Ret.GetPiecePosHash.Hash);
-    }
-}
-
-Define UpdateMoveHashPosEval(string Piece)(string SourceIdx)(string TargetIdx) (warp=true)
-{
-    Call //("Moves a piece in all position hashes, the rook-and-queen hash included (ApplyMove castling)");
-    UpdateMoveHashPosEval.PType = abs(Piece);
-    Call GetPiecePosHash(Piece)(SourceIdx);
-    Glob.Board.CurrentHash = (Glob.Board.CurrentHash - Ret.GetPiecePosHash.Hash);
-    If (Not ((UpdateMoveHashPosEval.PType == GoK_OwnPawn)))
-    {
-        If (Piece > 0)
-        {
-            Glob.Board.NonPawnHashOwn = (Glob.Board.NonPawnHashOwn - Ret.GetPiecePosHash.Hash);
-        }
-        Else
-        {
-            Glob.Board.NonPawnHashOpp = (Glob.Board.NonPawnHashOpp - Ret.GetPiecePosHash.Hash);
-        }
-    }
-    If ((UpdateMoveHashPosEval.PType == GoK_OwnRook) Or (UpdateMoveHashPosEval.PType == GoK_OwnQueen))
-    {
-        Glob.Board.MajorHash = (Glob.Board.MajorHash - Ret.GetPiecePosHash.Hash);
-    }
-    Call GetPiecePosHash(Piece)(TargetIdx);
-    Glob.Board.CurrentHash = (Glob.Board.CurrentHash + Ret.GetPiecePosHash.Hash);
-    If (Not ((UpdateMoveHashPosEval.PType == GoK_OwnPawn)))
-    {
-        If (Piece > 0)
-        {
-            Glob.Board.NonPawnHashOwn += Ret.GetPiecePosHash.Hash;
-        }
-        Else
-        {
-            Glob.Board.NonPawnHashOpp += Ret.GetPiecePosHash.Hash;
-        }
-    }
-    If ((UpdateMoveHashPosEval.PType == GoK_OwnRook) Or (UpdateMoveHashPosEval.PType == GoK_OwnQueen))
     {
         Glob.Board.MajorHash = (Glob.Board.MajorHash + Ret.GetPiecePosHash.Hash);
     }
