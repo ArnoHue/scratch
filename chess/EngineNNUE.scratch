@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4321 (20.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4331 (21.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -1111,7 +1111,7 @@ Define AddMoveImpl(string SourceIdx)(string TargetIdx)(string Ply)(bool Captures
         If ((AddMoveImpl.TargetRank == 1) Or (AddMoveImpl.TargetRank == 8))
         {
             Call AddSpecialMove((AddMoveImpl.Move + 0.1))(Ply);
-            If (Not (CapturesOnly))
+            If ((Not (CapturesOnly)) Or ((CheckedState[Ply] + 0) == 1))
             {
                 Call AddSpecialMove((AddMoveImpl.Move + 0.2))(Ply);
                 Call AddSpecialMove((AddMoveImpl.Move + 0.3))(Ply);
@@ -2061,7 +2061,6 @@ Define CalcBoardAttackedOnDemand(string Ply)(bool Quiescence)(bool ForceOnCheck)
                 Glob.Board.IsOwnSideChecked = CalcBoardAttackedOnDemand.IsChecked;
             }
             List.ReplaceItem(CheckedState, Ply, CalcBoardAttackedOnDemand.IsChecked);
-            Call TTStoreNode(Glob.Board.CurrentHash)(Ply)(Const.Null)(Const.Null)(Const.TTType.None)(Const.Null)(Const.Null)(Const.Null);
             List.ReplaceItem(BoardAttackedCalculated, Ply, 1);
         }
     }
@@ -2378,7 +2377,7 @@ Define EvalEG(string Ply) (warp=true)
             Call EvalEG.Material(EvalEG.StrongSide);
             EvalEG.StrongScore = Const.Null;
             EvalEG.StrongKnownWin = 0;
-            If (((Ret.EvalEG.Material.WeakPiecesAreNone == 1) And (Ret.EvalEG.Material.WeakPawnCount == 0)) And ((Ret.EvalEG.Material.StrongQueenCount + Ret.EvalEG.Material.StrongRookCount) > 0))
+            If (((Ret.EvalEG.Material.WeakPiecesAreNone == 1) And (Ret.EvalEG.Material.WeakPawnCount == 0)) And (((Ret.EvalEG.Material.StrongQueenCount + Ret.EvalEG.Material.StrongRookCount) + (Ret.EvalEG.Material.StrongBishopCount + Ret.EvalEG.Material.StrongKnightCount)) > 0))
             {
                 Call EvalEG.Locate(EvalEG.StrongSide);
                 Call EvalEG.PushToEdge(Ret.EvalEG.Locate.WeakKingIdx);
@@ -2439,7 +2438,14 @@ Define EvalEG(string Ply) (warp=true)
                         EvalEG.StrongKnownWin = 0;
                     }
                 }
-                EvalEG.StrongScore = EvalEG.LoneKingScore;
+                If (((Ret.EvalEG.Material.StrongQueenCount + Ret.EvalEG.Material.StrongRookCount) > 0) Or (EvalEG.StrongKnownWin == 0))
+                {
+                    EvalEG.StrongScore = EvalEG.LoneKingScore;
+                }
+                Else
+                {
+                    EvalEG.StrongKnownWin = 0;
+                }
             }
             If (Ret.EvalEG.Material.StrongPawnCount == 0)
             {
@@ -3826,20 +3832,20 @@ Define EvaluatePostProcess(string Ply)(string Score) (warp=true)
                                     {
                                         EvaluatePostProcess.PasserPromotionDistance = EvaluatePostProcess.MovesToQueen;
                                     }
-                                    If ((ChebyshevDistance[((EvaluatePostProcess.TheirKingIdx * 100) + EvaluatePostProcess.PromotionSquare)] - EvaluatePostProcess.TheirKingTempo) > EvaluatePostProcess.MovesToQueen)
+                                    EvaluatePostProcess.PawnUnstoppablePasserDistance = EvaluatePostProcess.MovesToQueen;
+                                    If ((EvaluatePostProcess.KingFile == EvaluatePostProcess.File) And (EvaluatePostProcess.KingRelRank > EvaluatePostProcess.PawnRelRank))
                                     {
-                                        EvaluatePostProcess.PawnUnstoppablePasserDistance = EvaluatePostProcess.MovesToQueen;
-                                        If ((EvaluatePostProcess.KingFile == EvaluatePostProcess.File) And (EvaluatePostProcess.KingRelRank > EvaluatePostProcess.PawnRelRank))
+                                        If ((EvaluatePostProcess.File == 1) Or (EvaluatePostProcess.File == 8))
                                         {
-                                            If ((EvaluatePostProcess.File == 1) Or (EvaluatePostProcess.File == 8))
-                                            {
-                                                EvaluatePostProcess.PawnUnstoppablePasserDistance = 99;
-                                            }
-                                            Else
-                                            {
-                                                EvaluatePostProcess.PawnUnstoppablePasserDistance += 1;
-                                            }
+                                            EvaluatePostProcess.PawnUnstoppablePasserDistance = 99;
                                         }
+                                        Else
+                                        {
+                                            EvaluatePostProcess.PawnUnstoppablePasserDistance += 1;
+                                        }
+                                    }
+                                    If ((ChebyshevDistance[((EvaluatePostProcess.TheirKingIdx * 100) + EvaluatePostProcess.PromotionSquare)] - EvaluatePostProcess.TheirKingTempo) > EvaluatePostProcess.PawnUnstoppablePasserDistance)
+                                    {
                                         If (EvaluatePostProcess.PawnUnstoppablePasserDistance < EvaluatePostProcess.UnstoppablePasserDistance)
                                         {
                                             EvaluatePostProcess.UnstoppablePasserDistance = EvaluatePostProcess.PawnUnstoppablePasserDistance;
@@ -13895,9 +13901,13 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
             Search_Main.IsSkipped = Ret.Search_Futility.IsFutile;
             If (((Search_Main.IsSkipped == 0) And Quiescence) And ((PickedLegalMovesCount[Search_Main.Ply] > 2) And ((Not ((SearchEval[Search_Main.Ply] == Const.Null))) And (SearchEval[Search_Main.Ply] > -40000))))
             {
-                Search_Main.IsSkipped = 1;
-                List.ReplaceItem(MovesIdx, Search_Main.Ply, (MovesCount[Search_Main.Ply] + 1));
-                List.ReplaceItem(PickPhase, Search_Main.Ply, Const.PickPhase8Done);
+                If ((CheckedState[Search_Main.Ply] == 0) And (PutsInCheck[Search_Main.Ply] == 0))
+                {
+                    If ((PromotionPieces[Search_Main.Ply] == 0) And (Not (((floor(AppliedMove[Search_Main.Ply]) - (100 * floor((AppliedMove[Search_Main.Ply] / 100)))) == (floor(AppliedMove[(Search_Main.Ply - 1)]) - (100 * floor((AppliedMove[(Search_Main.Ply - 1)] / 100))))))))
+                    {
+                        Search_Main.IsSkipped = 1;
+                    }
+                }
             }
             If ((Search_Main.Ply == 1) And (List.Length(RootExcludedMoves) > 0))
             {
@@ -13924,10 +13934,6 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
             Else
             {
                 Call Search_DetectExtension(SPDepth[Search_Main.Ply])(Search_Main.Ply)(Quiescence);
-                If (PlyExtension[Search_Main.Ply] < 0)
-                {
-                    List.ReplaceItem(SPCutnode, Search_Main.Ply, 1);
-                }
                 List.ReplaceItem(IsCurrentMoveQuiet, Search_Main.Ply, (0 + (((TargetPieces[Search_Main.Ply] + 0) == 0) And ((PromotionPieces[Search_Main.Ply] + 0) == 0))));
                 If (Not (Quiescence))
                 {
@@ -15281,7 +15287,6 @@ Define StoreAttackInfo(string Ply) (warp=true)
         StoreAttackInfo.IsChecked = Glob.Board.IsOwnSideChecked;
     }
     List.ReplaceItem(CheckedState, StoreAttackInfo.Ply, StoreAttackInfo.IsChecked);
-    Call TTStoreNode(Glob.Board.CurrentHash)(StoreAttackInfo.Ply)(Const.Null)(Const.Null)(Const.TTType.None)(Const.Null)(Const.Null)(Const.Null);
 }
 
 Define StoreExternalBoard (warp=true)
