@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4361 (23.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4362 (23.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -10516,7 +10516,7 @@ Define PickMove(string Ply)(bool Quiescence)(bool UpdateNNUE) (warp=true)
         {
             Call Profile_CountByHorizon(Const.Prof.TTMoveProbe)(HorizonAtPly[PickMove.Ply])(PickMove.Ply);
         }
-        If (PickMove.TTHit == 1)
+        If ((PickMove.TTHit == 1) And ((Quiescence[PickMove.Ply] == 0) Or (SPQsQuiets[PickMove.Ply] == 1)))
         {
             If ((PickMove.Move == 0) And (Not ((PickMove.HashMove == 0))))
             {
@@ -10689,7 +10689,7 @@ Define PickMove(string Ply)(bool Quiescence)(bool UpdateNNUE) (warp=true)
     Call //("Phase 6: generate the remaining moves (attack tables at every ply: ply limit 99); after a capture stage the quiet moves are sorted by score and the losing captures appended");
     If ((PickPhase[PickMove.Ply] + 0) == (Const.PickPhase6GenerateRemaining + 0))
     {
-        PickMove.CapturesOnly = ((Quiescence And (Not ((SPQsQuiets[PickMove.Ply] == 1)))) + 0);
+        PickMove.CapturesOnly = (Quiescence + 0);
         Call CalcBoardAttackedOnDemand(PickMove.Ply)(((PickMove.CapturesOnly == 1) Or (Quiescence And (CheckedState[PickMove.Ply] == 1))))((1 == 0))(99);
         Call GenMovesWrapper(PickMove.Ply)((1 == 0))((PickMove.CapturesOnly == 1))((PickCaptureStageDone[PickMove.Ply] == 1));
         If (PickCaptureStageDone[PickMove.Ply] == 1)
@@ -11545,6 +11545,7 @@ Define ResetSearchInfo (warp=true)
 Define ResetSearchState (warp=true)
 {
     Call //("Per-ply search stacks and search counters to their start values (SearchWrp.Prep, book lookup, InitBoard); the history tables keep their values");
+    List.DeleteAll(PreLMPLimit<Nullable>);
     List.DeleteAll(KillerMoves);
     List.DeleteAll(PinSq);
     List.DeleteAll(PinRay);
@@ -11633,6 +11634,7 @@ Define ResetSearchState (warp=true)
     Call //("One item per ply, two killer moves per ply; PlyContKey 13615 = 35 * 389, the continuation key of the null move");
     Repeat (Const.MaxPlyStackFrames)
     {
+        List.Add(PreLMPLimit<Nullable>, Const.Null);
         List.Add(KillerMoves, 0);
         List.Add(KillerMoves, 0);
         List.Add(PinCount, 0);
@@ -13821,7 +13823,7 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     Else
     {
         Call IsQuietMove(NodeTTMove[Search_Main.Ply]);
-        List.ReplaceItem(SPQsQuiets, Search_Main.Ply, (0 + ((((IsPvNode[Search_Main.Ply] + 0) == 0) And ((CheckedState[Search_Main.Ply] + 0) == 0)) And (((Not (((NodeTTMove[Search_Main.Ply] + 0) == 0))) And (Not ((NodeTTType<Nullable>[Search_Main.Ply] == Const.TTType.HighBound)))) And (Ret.IsQuietMove.IsQuiet == 1)))));
+        List.ReplaceItem(SPQsQuiets, Search_Main.Ply, (0 + (((Ret.IsQuietMove.IsQuiet == 0) Or (CheckedState[Search_Main.Ply] == 1)) Or ((IsPvNode[Search_Main.Ply] == 0) And ((NodeTTType<Nullable>[Search_Main.Ply] == Const.TTType.LowBound) Or (NodeTTType<Nullable>[Search_Main.Ply] == Const.TTType.Exact))))));
         Call //("Quiescence search: in check, start from the mated score (an evasion must improve it); else stand pat, SearchEval[Ply] is set from here on");
         If (CheckedState[Search_Main.Ply] == 1)
         {
@@ -13889,14 +13891,14 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     Call //("Reduced quiet move searched again at full depth (LMRState 2 = fail high, 3 = fail low): continuation history bonus, malus if it failed low");
     Repeat Until ((PickMoveRes[Search_Main.Ply] + 0) == 0)
     {
-        If ((Not (Quiescence)) And ((Search_Main.Ply == 1) Or (SPDepth[Search_Main.Ply] > 1)))
+        If (Quiescence Or ((Search_Main.Ply == 1) Or (SPDepth[Search_Main.Ply] > 1)))
         {
             If (((Glob.Search.IsTimeout + 0) == 0) And ((Not ((Glob.Search.IsInitialDeepening == 1))) Or (Not ((Ret.Search_Main.Move == 0)))))
             {
-                Search_Main.ClockCountdown += -1;
+                Search_Main.ClockCountdown += ((31 * Quiescence) - 32);
                 If (Search_Main.ClockCountdown < 1)
                 {
-                    Search_Main.ClockCountdown = 8;
+                    Search_Main.ClockCountdown = 256;
                     If (((Sensing.DaysSince2000() * 86400) - Glob.Search.ThinkTimeStart) > Glob.Search.ThinkTimeLimit)
                     {
                         Glob.Search.IsTimeout = 1;
