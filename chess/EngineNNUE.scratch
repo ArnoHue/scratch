@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4362 (23.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4365 (23.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -10516,7 +10516,7 @@ Define PickMove(string Ply)(bool Quiescence)(bool UpdateNNUE) (warp=true)
         {
             Call Profile_CountByHorizon(Const.Prof.TTMoveProbe)(HorizonAtPly[PickMove.Ply])(PickMove.Ply);
         }
-        If ((PickMove.TTHit == 1) And ((Quiescence[PickMove.Ply] == 0) Or (SPQsQuiets[PickMove.Ply] == 1)))
+        If (PickMove.TTHit == 1)
         {
             If ((PickMove.Move == 0) And (Not ((PickMove.HashMove == 0))))
             {
@@ -11571,7 +11571,6 @@ Define ResetSearchState (warp=true)
     List.DeleteAll(IsPvNode);
     List.DeleteAll(IsTTPv);
     List.DeleteAll(LMRState);
-    List.DeleteAll(SPQsQuiets);
     List.DeleteAll(SPAlphaRaises);
     List.DeleteAll(SPSkipQuiets);
     List.DeleteAll(SPReduction);
@@ -11611,6 +11610,14 @@ Define ResetSearchState (warp=true)
     List.DeleteAll(PutsInCheck);
     List.DeleteAll(QSQuietEvasions);
     List.DeleteAll(QSStandPat);
+    List.DeleteAll(FutilityPieceValue);
+    List.Add(FutilityPieceValue, 96);
+    List.Add(FutilityPieceValue, 393);
+    List.Add(FutilityPieceValue, 421);
+    List.Add(FutilityPieceValue, 635);
+    List.Add(FutilityPieceValue, 1234);
+    List.Add(FutilityPieceValue, 0);
+    List.DeleteAll(QSDepth);
     List.DeleteAll(Quiescence);
     List.DeleteAll(QuietsSearchedCount);
     List.DeleteAll(ReductionBase<Nullable>);
@@ -11671,6 +11678,7 @@ Define ResetSearchState (warp=true)
         List.Add(PlyExtension, 0);
         List.Add(SourcePieces, 0);
         List.Add(AppliedMove<Nullable>, Const.Null);
+        List.Add(QSDepth, 0);
         List.Add(Quiescence, 0);
         List.Add(EnPassantTarget, 0);
         List.Add(CastlingState, 0);
@@ -11701,7 +11709,6 @@ Define ResetSearchState (warp=true)
         List.Add(TTSlotHash<Nullable>, Const.Null);
         List.Add(ReductionBase<Nullable>, Const.Null);
         List.Add(Improving<Nullable>, Const.Null);
-        List.Add(SPQsQuiets, 0);
         List.Add(SPAlphaRaises, 0);
         List.Add(SPSkipQuiets, 0);
         List.Add(SPReduction, 0);
@@ -13004,6 +13011,19 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
         Search_Futility.Target = Board[Search_Futility.To];
         Search_Futility.Promotion = 0;
     }
+    If (Quiescence And (CheckedState[Search_Futility.Ply] == 0))
+    {
+        Ret.Search_Futility.IsRecapture = 0;
+        If (Search_Futility.Ply > 1)
+        {
+            Ret.Search_Futility.IsRecapture = (0 + (floor(Search_Futility.To) == (floor(AppliedMove<Nullable>[(Search_Futility.Ply - 1)]) - (100 * floor((AppliedMove<Nullable>[(Search_Futility.Ply - 1)] / 100))))));
+        }
+        If ((QSDepth[Search_Futility.Ply] > 5) And (Ret.Search_Futility.IsRecapture == 0))
+        {
+            Ret.Search_Futility.IsFutile = 1;
+            Stop(this script);
+        }
+    }
     Search_Futility.PutsInCheck = (PutsInCheck[Search_Futility.Ply] + 0);
     If ((((Not (Quiescence)) And (SPSkipQuiets[Search_Futility.Ply] == 1)) And ((Search_Futility.Target == 0) And (Search_Futility.Promotion == 0))) And (Search_Futility.PutsInCheck == 0))
     {
@@ -13059,14 +13079,14 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
         Search_Futility.FutilityMargin<Nullable> = Const.Null;
         If Quiescence
         {
-            If ((CheckedState[Search_Futility.Ply] == 0) And (Search_Futility.IsEvalKnown == 1))
+            If ((Search_Futility.IsEvalKnown == 1) And (Ret.Search_Futility.IsRecapture == 0))
             {
-                Search_Futility.FutilityMargin<Nullable> = floor(((142 * 23) / 40));
+                Search_Futility.FutilityMargin<Nullable> = 54;
             }
         }
         Else
         {
-            If (((Search_Futility.IsEvalKnown == 1) And (Search_Futility.Ply > 1)) And ((Search_Futility.Target + 0) == 0))
+            If ((Search_Futility.IsEvalKnown == 1) And (Search_Futility.Ply > 1))
             {
                 Call //("Reduced depth of a quiet move, at least 0: depth - (late move reduction base as in Search_GetReduction1024 + 726 on a hash PV node) / 1024");
                 Search_Futility.MoveCount = PickedLegalMovesCount[Search_Futility.Ply];
@@ -13075,9 +13095,13 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
                 {
                     Search_Futility.LmrDepth = 0;
                 }
-                If ((Search_Futility.LmrDepth < 9) And (abs(Alphas[Search_Futility.Ply]) < 1150))
+                If (((Not ((Search_Futility.Target == 0))) And (IsPvNode[Search_Futility.Ply] == 0)) And (Search_Futility.LmrDepth < 6))
                 {
-                    Search_Futility.FutilityMargin<Nullable> = floor((((274 + (Search_Futility.Horizon * 68)) * 23) / 40));
+                    Search_Futility.FutilityMargin<Nullable> = ((129 + (82 * Search_Futility.LmrDepth)) + FutilityPieceValue[abs(Search_Futility.Target)]);
+                }
+                If ((Search_Futility.Target == 0) And (Search_Futility.LmrDepth < 11))
+                {
+                    Search_Futility.FutilityMargin<Nullable> = (56 + (63 * Search_Futility.LmrDepth));
                     If ((Search_Futility.QuietHistory<Nullable> + 0) == (Const.Null + 0))
                     {
                         Search_Futility.QuietHistory<Nullable> = 0;
@@ -13087,7 +13111,7 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
                             Search_Futility.QuietHistory<Nullable> = floor((((950 * floor(((Ret.GetStats.MainScore * 16334) / 7183))) + floor(((((((1082 * (Ret.GetStats.Cont1Score * (Not ((Ret.GetStats.Cont1Score == -1))))) + (1092 * Ret.GetStats.Cont2Score)) + (689 * Ret.GetStats.Cont4Score)) + (292 * Ret.GetStats.Cont6Score)) * 16443) / 29952))) / 1024));
                         }
                     }
-                    Search_Futility.FutilityMargin<Nullable> = (Search_Futility.FutilityMargin<Nullable> + floor(((Search_Futility.QuietHistory<Nullable> * 23) / 4080)));
+                    Search_Futility.FutilityMargin<Nullable> = (Search_Futility.FutilityMargin<Nullable> + round((Search_Futility.QuietHistory<Nullable> / 130)));
                 }
             }
         }
@@ -13106,6 +13130,20 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
                 {
                     If Quiescence
                     {
+                        Search_Futility.Upper = Search_Futility.FutilityValue;
+                        If (Not ((Search_Futility.Target == 0)))
+                        {
+                            Search_Futility.Upper = (Search_Futility.FutilityValue + FutilityPieceValue[abs(Search_Futility.Target)]);
+                        }
+                        If (Not ((Search_Futility.Upper > Alphas[Search_Futility.Ply])))
+                        {
+                            If (Search_Futility.Upper > SearchEval<Nullable>[Search_Futility.Ply])
+                            {
+                                List.ReplaceItem(SearchEval<Nullable>, Search_Futility.Ply, Search_Futility.Upper);
+                            }
+                            Ret.Search_Futility.IsFutile = 1;
+                            Stop(this script);
+                        }
                         If (Not (((abs(Search_Futility.Target) > abs(Search_Futility.Source)) And (Search_Futility.Promotion == 0))))
                         {
                             If (((Ret.Search_Futility.IsMoveMade == 0) And ((Search_Futility.ToRank > 1) And (Search_Futility.ToRank < 8))) And (Search_Futility.Target == 0))
@@ -13129,7 +13167,6 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
                     Else
                     {
                         Ret.Search_Futility.IsFutile = 1;
-                        List.ReplaceItem(SPSkipQuiets, Search_Futility.Ply, 1);
                     }
                 }
             }
@@ -13329,7 +13366,6 @@ Define Search_InitStack(string Ply)(bool Quiescence) (warp=true)
     List.ReplaceItem(SPSkipQuiets, Search_InitStack.Ply, 0);
     List.ReplaceItem(SPAlphaRaises, Search_InitStack.Ply, 0);
     List.ReplaceItem(SPComplexity, Search_InitStack.Ply, 0);
-    List.ReplaceItem(SPQsQuiets, Search_InitStack.Ply, 0);
     If (Not (Quiescence))
     {
         List.ReplaceItem(KillerMoves, (((Search_InitStack.Ply + 1) * 2) + 1), 0);
@@ -13397,6 +13433,14 @@ Define Search_InitStack(string Ply)(bool Quiescence) (warp=true)
     List.ReplaceItem(PVRaw, Search_InitStack.PVIdx, 0);
     If Quiescence
     {
+        If (Search_InitStack.ParentPly > 0)
+        {
+            List.ReplaceItem(QSDepth, Search_InitStack.Ply, (1 + (Quiescence[Search_InitStack.ParentPly] * QSDepth[Search_InitStack.ParentPly])));
+        }
+        Else
+        {
+            List.ReplaceItem(QSDepth, Search_InitStack.Ply, 1);
+        }
         List.ReplaceItem(Quiescence, Search_InitStack.Ply, 1);
     }
     Else
@@ -13620,12 +13664,12 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                 {
                     Stop(this script);
                 }
-                If ((SPDepth[Search_Main.Ply] > 6) And (abs(Betas[Search_Main.Ply]) < Const.AbsMinCheckmateEval))
+                If ((SPDepth[Search_Main.Ply] > 4) And (abs(Betas[Search_Main.Ply]) < Const.AbsMinCheckmateEval))
                 {
                     Call GetImproving(Search_Main.Ply);
                     Call //("ProbCut: margin 307, 297 unless known not improving, * 23 / 40 from tuning units to score units; captures that beat beta + margin in a reduced search cut the node");
-                    Search_Main.ProbCutMargin = (307 - (10 * (Not (((Not ((Ret.GetImproving.IsImproving<Nullable> == Const.Null))) And (Ret.GetImproving.IsImproving<Nullable> == 0))))));
-                    List.ReplaceItem(ProbCutBeta<Nullable>, Search_Main.Ply, (Betas[Search_Main.Ply] + floor(((Search_Main.ProbCutMargin * 23) / 40))));
+                    Search_Main.ProbCutMargin = (82 - (21 * (Ret.GetImproving.IsImproving<Nullable> == 1)));
+                    List.ReplaceItem(ProbCutBeta<Nullable>, Search_Main.Ply, (Betas[Search_Main.Ply] + Search_Main.ProbCutMargin));
                     Search_Main.IsProbCutExcludedByTT = 0;
                     If (NodeTTHit[Search_Main.Ply] == 1)
                     {
@@ -13639,8 +13683,7 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                             }
                         }
                     }
-                    Call IsQuietMove(NodeTTMove[Search_Main.Ply]);
-                    If (((Search_Main.IsProbCutExcludedByTT == 0) And (IsTTPv[Search_Main.Ply] == 0)) And ((NodeTTMove[Search_Main.Ply] == 0) Or (Not ((Ret.IsQuietMove.IsQuiet == 1)))))
+                    If (Search_Main.IsProbCutExcludedByTT == 0)
                     {
                         Call PrepareCheckInfo(Search_Main.Ply);
                         List.ReplaceItem(PickPhase, Search_Main.Ply, Const.PickPhase1HashMove);
@@ -13823,7 +13866,11 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     Else
     {
         Call IsQuietMove(NodeTTMove[Search_Main.Ply]);
-        List.ReplaceItem(SPQsQuiets, Search_Main.Ply, (0 + (((Ret.IsQuietMove.IsQuiet == 0) Or (CheckedState[Search_Main.Ply] == 1)) Or ((IsPvNode[Search_Main.Ply] == 0) And ((NodeTTType<Nullable>[Search_Main.Ply] == Const.TTType.LowBound) Or (NodeTTType<Nullable>[Search_Main.Ply] == Const.TTType.Exact))))));
+        Call //("Skip quiet hash moves outside check in quiescence: repeated queen checks and king evasions can keep the search going for billions of nodes.");
+        If ((CheckedState[Search_Main.Ply] == 0) And (Ret.IsQuietMove.IsQuiet == 1))
+        {
+            List.ReplaceItem(NodeTTMove, Search_Main.Ply, 0);
+        }
         Call //("Quiescence search: in check, start from the mated score (an evasion must improve it); else stand pat, SearchEval[Ply] is set from here on");
         If (CheckedState[Search_Main.Ply] == 1)
         {
@@ -13967,8 +14014,7 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
             {
                 If ((CheckedState[Search_Main.Ply] == 0) And (Search_Main.GivesCheck == 0))
                 {
-                    Search_Main.QSCurrent = Moves[(((Search_Main.Ply - 1) * Const.MaxMovesPerGeneration) + MovesIdx[Search_Main.Ply])];
-                    If (((Search_Main.IsMoveMade == 0) Or (PromotionPieces[Search_Main.Ply] == 0)) And (Not (((floor(Search_Main.QSCurrent) - (100 * floor((Search_Main.QSCurrent / 100)))) == (floor(AppliedMove<Nullable>[(Search_Main.Ply - 1)]) - (100 * floor((AppliedMove<Nullable>[(Search_Main.Ply - 1)] / 100))))))))
+                    If (((Search_Main.IsMoveMade == 0) Or (PromotionPieces[Search_Main.Ply] == 0)) And (Ret.Search_Futility.IsRecapture == 0))
                     {
                         Search_Main.IsSkipped = 1;
                     }
@@ -14303,7 +14349,10 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
             If Quiescence
             {
                 Call IsQuiescentCheckCond(Search_Main.Ply);
-                Call TTStoreNode(Glob.Board.CurrentHash)(Search_Main.Ply)(SearchEval<Nullable>[Search_Main.Ply])(Search_Main.BestMove)(ScoreTypes[Search_Main.Ply])(-1)(Ret.IsQuiescentCheckCond.IsTrue)(NodeTTStaticEval<Nullable>[Search_Main.Ply]);
+                If ((QSDepth[Search_Main.Ply] < 6) Or (CheckedState[Search_Main.Ply] == 1))
+                {
+                    Call TTStoreNode(Glob.Board.CurrentHash)(Search_Main.Ply)(SearchEval<Nullable>[Search_Main.Ply])(Search_Main.BestMove)(ScoreTypes[Search_Main.Ply])(-1)(Ret.IsQuiescentCheckCond.IsTrue)(NodeTTStaticEval<Nullable>[Search_Main.Ply]);
+                }
             }
             Else
             {
@@ -14434,20 +14483,37 @@ Define Search_NullMovePruning(string Horizon)(string Ply)(bool Cutnode)(bool Qui
                     If (Not ((Search_NullMovePruning.Eval<Nullable> == Const.Null)))
                     {
                         Call //("Null move pruning: static score >= beta + margin and no hash upper bound below beta: pass the move; a search reduced by 6 + depth / 5 plies that still fails high cuts (a mate score gives beta)");
-                        Call GetImproving(Ply);
-                        Search_NullMovePruning.IsImproving<Nullable> = Ret.GetImproving.IsImproving<Nullable>;
-                        If (Search_NullMovePruning.IsImproving<Nullable> == Const.Null)
+                        Search_NullMovePruning.Improvement = 80.5;
+                        If (Ply > 2)
                         {
-                            Search_NullMovePruning.IsImproving<Nullable> = 1;
+                            If (Not ((StaticEval<Nullable>[(Ply - 2)] == Const.Null)))
+                            {
+                                Search_NullMovePruning.Improvement = (Search_NullMovePruning.Eval<Nullable> - StaticEval<Nullable>[(Ply - 2)]);
+                            }
+                            Else
+                            {
+                                If (Ply > 4)
+                                {
+                                    If (Not ((StaticEval<Nullable>[(Ply - 4)] == Const.Null)))
+                                    {
+                                        Search_NullMovePruning.Improvement = (Search_NullMovePruning.Eval<Nullable> - StaticEval<Nullable>[(Ply - 4)]);
+                                    }
+                                }
+                            }
                         }
-                        Search_NullMovePruning.Margin = floor(((((213 - floor(((Horizon * 1281) / 128))) - (41 * Search_NullMovePruning.IsImproving<Nullable>)) * 23) / 40));
+                        Search_NullMovePruning.Margin = round(((92.46 - (6.9 * Horizon)) - (Search_NullMovePruning.Improvement / 15)));
                         If (Search_NullMovePruning.Margin < 0)
                         {
                             Search_NullMovePruning.Margin = 0;
                         }
-                        Search_NullMovePruning.Reduction = (6 + floor((Horizon / 5)));
                         If ((Not ((Search_NullMovePruning.Eval<Nullable> < (Betas[Ply] + Search_NullMovePruning.Margin)))) And (Not (((NodeTTHit[Ply] == 1) And ((NodeTTType<Nullable>[Ply] == Const.TTType.HighBound) And ((Not ((NodeTTEval<Nullable>[Ply] == Const.Null))) And (NodeTTEval<Nullable>[Ply] < Betas[Ply])))))))
                         {
+                            Search_NullMovePruning.Reduction = floor(((Search_NullMovePruning.Eval<Nullable> - Betas[Ply]) / 67.62));
+                            If (Search_NullMovePruning.Reduction > 5)
+                            {
+                                Search_NullMovePruning.Reduction = 5;
+                            }
+                            Search_NullMovePruning.Reduction = ((3 + floor((Horizon / 3))) + Search_NullMovePruning.Reduction);
                             Call ClearMoveList(Ply);
                             Call AddMoveToList(0)(Ply)(0);
                             If (Glob.Profile.Mode > Const.ProfilerMode.Off)
@@ -14525,7 +14591,7 @@ Define Search_OnBestRootMoveFound (warp=true)
 
 Define Search_Razoring(string Horizon)(string Ply)(bool Quiescence) (warp=true)
 {
-    If (((Not (Quiescence)) And (((CheckedState[Ply] + 0) == 0) And (Horizon < 5))) And ((IsPvNode[Ply] + 0) == 0))
+    If (((Not (Quiescence)) And (((CheckedState[Ply] + 0) == 0) And (Horizon < 8))) And ((IsPvNode[Ply] + 0) == 0))
     {
         If (Glob.Profile.Mode > Const.ProfilerMode.Off)
         {
@@ -14534,49 +14600,35 @@ Define Search_Razoring(string Horizon)(string Ply)(bool Quiescence) (warp=true)
         If (Not (((StaticEval<Nullable>[Ply] + 0) == (Const.Null + 0))))
         {
             Call //("Razoring at depth < 5: static score + 347 * depth * 23 / 40 not above alpha and no quiet hash move: a quiescence search not above alpha gives the score");
-            Search_Razoring.Margin = floor((((347 * Horizon) * 23) / 40));
-            If (abs(Alphas[Ply]) < 1150)
+            Search_Razoring.Margin = (160 + (119 * (Horizon * Horizon)));
+            If ((StaticEval<Nullable>[Ply] + Search_Razoring.Margin) < Alphas[Ply])
             {
-                Search_Razoring.HashMove = NodeTTMove[Ply];
-                If (Not (((Search_Razoring.HashMove + 0) == 0)))
+                If (Glob.Profile.Mode > Const.ProfilerMode.Off)
                 {
-                    If (Search_Razoring.HashMove > 99)
-                    {
-                        If (Not (((Board[(floor(Search_Razoring.HashMove) - (100 * floor((Search_Razoring.HashMove / 100))))] == 0) And (Search_Razoring.HashMove == floor(Search_Razoring.HashMove)))))
-                        {
-                            Search_Razoring.HashMove = 0;
-                        }
-                    }
+                    Call Profile_CountByHorizon(Const.Prof.RazoringTries)(Horizon)(Ply);
                 }
-                If (((Search_Razoring.HashMove + 0) == 0) And (Not (((StaticEval<Nullable>[Ply] + Search_Razoring.Margin) > Alphas[Ply]))))
+                List.ReplaceItem(AppliedMove<Nullable>, Ply, 0);
+                List.ReplaceItem(AppliedMove<Nullable>, (Ply + 1), 0);
+                Call NNUE_MarkStale(Ply);
+                Call NNUE_MarkStale((Ply + 1));
+                List.ReplaceItem(CastlingState, (Ply + 1), CastlingState[Ply]);
+                List.ReplaceItem(EnPassantTarget, (Ply + 1), EnPassantTarget[Ply]);
+                List.ReplaceItem(PlyExtension, (Ply + 1), 0);
+                List.ReplaceItem(PutsInCheck, (Ply + 1), 0);
+                List.ReplaceItem(TargetPieces, (Ply + 1), 0);
+                List.ReplaceItem(Quiescence, (Ply + 1), 0);
+                Glob.Search.IsInRazoring += 1;
+                Call Search_Main(Alphas[Ply])(Betas[Ply])(0)((Ply + 2))((1 == 1))((1 == 1))(0);
+                Glob.Search.IsInRazoring += -1;
+                List.ReplaceItem(AppliedMove<Nullable>, Ply, Const.Null);
+                If ((Not ((SearchEval<Nullable>[(Ply + 2)] == Const.Null))) And (SearchEval<Nullable>[(Ply + 2)] < Alphas[Ply]))
                 {
                     If (Glob.Profile.Mode > Const.ProfilerMode.Off)
                     {
-                        Call Profile_CountByHorizon(Const.Prof.RazoringTries)(Horizon)(Ply);
+                        List.ReplaceItem(ProfileByHorizon, (Const.Prof.RazoringHits + (Horizon + 1)), (ProfileByHorizon[(Const.Prof.RazoringHits + (Horizon + 1))] + 1));
                     }
-                    List.ReplaceItem(AppliedMove<Nullable>, Ply, 0);
-                    List.ReplaceItem(AppliedMove<Nullable>, (Ply + 1), 0);
-                    Call NNUE_MarkStale(Ply);
-                    Call NNUE_MarkStale((Ply + 1));
-                    List.ReplaceItem(CastlingState, (Ply + 1), CastlingState[Ply]);
-                    List.ReplaceItem(EnPassantTarget, (Ply + 1), EnPassantTarget[Ply]);
-                    List.ReplaceItem(PlyExtension, (Ply + 1), 0);
-                    List.ReplaceItem(PutsInCheck, (Ply + 1), 0);
-                    List.ReplaceItem(TargetPieces, (Ply + 1), 0);
-                    List.ReplaceItem(Quiescence, (Ply + 1), 0);
-                    Glob.Search.IsInRazoring += 1;
-                    Call Search_Main(Alphas[Ply])(Betas[Ply])(0)((Ply + 2))((1 == 1))((1 == 1))(0);
-                    Glob.Search.IsInRazoring += -1;
-                    List.ReplaceItem(AppliedMove<Nullable>, Ply, Const.Null);
-                    If ((Not ((SearchEval<Nullable>[(Ply + 2)] == Const.Null))) And (Not ((SearchEval<Nullable>[(Ply + 2)] > AlphasOld<Nullable>[Ply]))))
-                    {
-                        If (Glob.Profile.Mode > Const.ProfilerMode.Off)
-                        {
-                            List.ReplaceItem(ProfileByHorizon, (Const.Prof.RazoringHits + (Horizon + 1)), (ProfileByHorizon[(Const.Prof.RazoringHits + (Horizon + 1))] + 1));
-                        }
-                        List.ReplaceItem(SearchEval<Nullable>, Ply, SearchEval<Nullable>[(Ply + 2)]);
-                        Stop(this script);
-                    }
+                    List.ReplaceItem(SearchEval<Nullable>, Ply, SearchEval<Nullable>[(Ply + 2)]);
+                    Stop(this script);
                 }
             }
         }
