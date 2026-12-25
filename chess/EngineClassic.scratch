@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4392 (25.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4405 (25.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -9093,21 +9093,16 @@ Define GetTTNodeHash(string BoardHash)(string Ply) (warp=true)
 
 Define GivesCheckFast(string Ply) (warp=true)
 {
-    GivesCheckFast.Move = Moves[(((Ply - 1) * Const.MaxMovesPerGeneration) + MovesIdx[Ply])];
+    GivesCheckFast.Move = AppliedMove<Nullable>[Ply];
     GivesCheckFast.FromIdx = floor((GivesCheckFast.Move / 100));
     GivesCheckFast.IsSlow = 1;
     If (GivesCheckFast.FromIdx > 0)
     {
         GivesCheckFast.ToIdx = (floor(GivesCheckFast.Move) - (GivesCheckFast.FromIdx * 100));
-        GivesCheckFast.Piece = Board[GivesCheckFast.FromIdx];
-        GivesCheckFast.IsSlow = 0;
-        If (GivesCheckFast.Piece == 0)
+        GivesCheckFast.Piece = Board[GivesCheckFast.ToIdx];
+        If (TargetPiecesIdx[Ply] == GivesCheckFast.ToIdx)
         {
-            GivesCheckFast.Piece = Board[GivesCheckFast.ToIdx];
-            If (Not ((TargetPiecesIdx[Ply] == GivesCheckFast.ToIdx)))
-            {
-                GivesCheckFast.IsSlow = 1;
-            }
+            GivesCheckFast.IsSlow = 0;
         }
     }
     If (GivesCheckFast.IsSlow == 1)
@@ -13887,20 +13882,19 @@ Define IsLowerCase(string Char) (warp=true)
 Define IsMoveLegalFast(string Ply) (warp=true)
 {
     Call //("IsLegal = 1 means illegal: the move applied at Ply leaves its own king in check. Outside check, a non-king move that is no en passant is illegal only when it moves a pinned piece (PrepareCheckInfo) off its pin line");
-    IsMoveLegalFast.Move = Moves[(((Ply - 1) * Const.MaxMovesPerGeneration) + MovesIdx[Ply])];
+    IsMoveLegalFast.Move = AppliedMove<Nullable>[Ply];
     IsMoveLegalFast.FromIdx = floor((IsMoveLegalFast.Move / 100));
     IsMoveLegalFast.ToIdx = (floor(IsMoveLegalFast.Move) - (IsMoveLegalFast.FromIdx * 100));
-    Ret.IsMoveLegalFast.IsMoveMade = 0;
     IsMoveLegalFast.IsPlain = 0;
     If ((Not ((CheckedState[Ply] == 1))) And ((IsMoveLegalFast.FromIdx > 0) And (IsMoveLegalFast.Move == floor(IsMoveLegalFast.Move))))
     {
-        IsMoveLegalFast.Piece = abs(Board[IsMoveLegalFast.FromIdx]);
+        IsMoveLegalFast.Piece = abs(SourcePieces[Ply]);
         If (Not (((IsMoveLegalFast.Piece + 0) == (GoK_OwnKing + 0))))
         {
             IsMoveLegalFast.IsPlain = 1;
             If ((IsMoveLegalFast.Piece + 0) == (GoK_OwnPawn + 0))
             {
-                If ((Board[IsMoveLegalFast.ToIdx] == 0) And (Not ((IdxToFile[IsMoveLegalFast.FromIdx] == IdxToFile[IsMoveLegalFast.ToIdx]))))
+                If (Not ((TargetPiecesIdx[Ply] == IsMoveLegalFast.ToIdx)))
                 {
                     IsMoveLegalFast.IsPlain = 0;
                 }
@@ -13922,24 +13916,11 @@ Define IsMoveLegalFast(string Ply) (warp=true)
                 }
             }
         }
-        If (Ret.IsMoveLegalFast.IsLegal == 1)
-        {
-            Call Search_DiscardMove(Ply)(0);
-        }
     }
     Else
     {
-        Call ApplyMove(Ply);
         Call IsChecked((Ply + 1));
         Ret.IsMoveLegalFast.IsLegal = Ret.IsChecked.IsChecked;
-        If (Ret.IsMoveLegalFast.IsLegal == 1)
-        {
-            Call RevertMove(Ply);
-        }
-        Else
-        {
-            Ret.IsMoveLegalFast.IsMoveMade = 1;
-        }
     }
 }
 
@@ -15296,17 +15277,12 @@ Define Perft(string PerftPly)(string PerftHorizon)(string PerftStaged) (warp=tru
                 Perft.IsLegalPicked = 1;
                 If (PickMoveRes[PerftPly] == 1)
                 {
+                    Call ApplyMove(PerftPly);
                     Call IsMoveLegalFast(PerftPly);
                     If (Ret.IsMoveLegalFast.IsLegal == 1)
                     {
+                        Call RevertMove(PerftPly);
                         Perft.IsLegalPicked = 0;
-                    }
-                    Else
-                    {
-                        If (Ret.IsMoveLegalFast.IsMoveMade == 0)
-                        {
-                            Call ApplyMove(PerftPly);
-                        }
                     }
                 }
             }
@@ -15549,12 +15525,12 @@ Define PickMove(string Ply)(bool Quiescence)(string Horizon) (warp=true)
             {
                 If (Board[(floor(PickMove.Move) - (100 * floor((PickMove.Move / 100))))] == 0)
                 {
-                    Call CalcBoardAttackedOnDemand(PickMove.Ply)(Quiescence)((1 == 0))(99);
+                    Call CalcBoardAttackedOnDemand(PickMove.Ply)((Quiescence Or (SPDepth[PickMove.Ply] < 2)))((1 == 0))(99);
                 }
             }
             Else
             {
-                Call CalcBoardAttackedOnDemand(PickMove.Ply)(Quiescence)((1 == 0))(99);
+                Call CalcBoardAttackedOnDemand(PickMove.Ply)((Quiescence Or (SPDepth[PickMove.Ply] < 2)))((1 == 0))(99);
             }
             Call ClearMoveList(PickMove.Ply);
             Call AddMoveToList(PickMove.Move)(PickMove.Ply)(9100000);
@@ -15598,7 +15574,7 @@ Define PickMove(string Ply)(bool Quiescence)(string Horizon) (warp=true)
     Call //("Phases 4-5: killer moves 1 and 2, then the counter move to the opponent's last move, each if quiet, legal here and not picked yet");
     If ((PickPhase[PickMove.Ply] + 0) == (Const.PickPhase4GenerateRefutations + 0))
     {
-        Call CalcBoardAttackedOnDemand(PickMove.Ply)(Quiescence)((1 == 0))(99);
+        Call CalcBoardAttackedOnDemand(PickMove.Ply)((Quiescence Or (SPDepth[PickMove.Ply] < 2)))((1 == 0))(99);
         PickMove.KillerIdx = (((PickMove.Ply - 1) * 2) + 1);
         PickMove.KillerMove1 = KillerMoves[PickMove.KillerIdx];
         PickMove.KillerMove2 = KillerMoves[(PickMove.KillerIdx + 1)];
@@ -15627,7 +15603,7 @@ Define PickMove(string Ply)(bool Quiescence)(string Horizon) (warp=true)
     If ((PickPhase[PickMove.Ply] + 0) == (Const.PickPhase6GenerateRemaining + 0))
     {
         PickMove.CapturesOnly = ((Quiescence And (Not ((SPQsQuiets[PickMove.Ply] == 1)))) + 0);
-        Call CalcBoardAttackedOnDemand(PickMove.Ply)(((PickMove.CapturesOnly == 1) Or (Quiescence And (CheckedState[PickMove.Ply] == 1))))((1 == 0))((4 + (((Horizon > 2) Or (Not (Quiescence))) * 999)));
+        Call CalcBoardAttackedOnDemand(PickMove.Ply)((Quiescence Or (SPDepth[PickMove.Ply] < 2)))((1 == 0))(99);
         Call GenMovesWrapper(PickMove.Ply)((1 == 0))((PickMove.CapturesOnly == 1))((PickCaptureStageDone[PickMove.Ply] == 1));
         If (PickCaptureStageDone[PickMove.Ply] == 1)
         {
@@ -17083,6 +17059,11 @@ Define RevertLight(string Ply) (warp=true)
         }
     }
     Glob.Board.CurrentHash = (PreviousBoardHash[Ply] + 0);
+    List.ReplaceItem(AppliedMove<Nullable>, Ply, Const.Null);
+    List.ReplaceItem(SourcePieces, Ply, 0);
+    List.ReplaceItem(TargetPiecesIdx, Ply, 0);
+    List.ReplaceItem(TargetPieces, Ply, 0);
+    List.ReplaceItem(PromotionPieces, Ply, 0);
 }
 
 Define RevertMove(num Ply) (warp=true)
@@ -18103,24 +18084,6 @@ Define Search_DetectExtension(string Horizon)(string Ply)(bool Quiescence) (warp
     }
 }
 
-Define Search_DiscardMove(string Ply)(string MoveMade) (warp=true)
-{
-    If (MoveMade == 1)
-    {
-        Call RevertMove(Ply);
-    }
-    Else
-    {
-        If ((Quiescence[Ply] + 0) == 0)
-        {
-            Glob.Stats.NodeCount += 1;
-        }
-        Else
-        {
-            Glob.Stats.NodeCountQuiescence += 1;
-        }
-    }
-}
 
 Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
 {
@@ -18132,30 +18095,13 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
         Call Search_CollectStats(Search_Futility.Horizon)(Search_Futility.Ply)(Quiescence)(Const.Prof.DeltaCalls)(Const.Prof.FutilityCalls);
     }
     Ret.Search_Futility.IsFutile = 0;
-    Search_Futility.Move = Moves[(((Search_Futility.Ply - 1) * Const.MaxMovesPerGeneration) + MovesIdx[Search_Futility.Ply])];
+    Search_Futility.Move = AppliedMove<Nullable>[Search_Futility.Ply];
     Search_Futility.From = floor((Search_Futility.Move / 100));
-    Search_Futility.To = (Search_Futility.Move - (100 * Search_Futility.From));
+    Search_Futility.To = (floor(Search_Futility.Move) - (100 * Search_Futility.From));
     Search_Futility.ToRank = IdxToRank[Search_Futility.To];
-    Ret.Search_Futility.IsMoveMade = 1;
-    If (Search_Futility.From > 0)
-    {
-        If (Not ((Board[Search_Futility.From] == 0)))
-        {
-            Ret.Search_Futility.IsMoveMade = 0;
-        }
-    }
-    If (Ret.Search_Futility.IsMoveMade == 1)
-    {
-        Search_Futility.Source = SourcePieces[Search_Futility.Ply];
-        Search_Futility.Target = TargetPieces[Search_Futility.Ply];
-        Search_Futility.Promotion = PromotionPieces[Search_Futility.Ply];
-    }
-    Else
-    {
-        Search_Futility.Source = Board[Search_Futility.From];
-        Search_Futility.Target = Board[Search_Futility.To];
-        Search_Futility.Promotion = 0;
-    }
+    Search_Futility.Source = SourcePieces[Search_Futility.Ply];
+    Search_Futility.Target = TargetPieces[Search_Futility.Ply];
+    Search_Futility.Promotion = PromotionPieces[Search_Futility.Ply];
     Search_Futility.PutsInCheck = (PutsInCheck[Search_Futility.Ply] + 0);
     If ((((Not (Quiescence)) And (SPSkipQuiets[Search_Futility.Ply] == 1)) And ((Search_Futility.Target == 0) And (Search_Futility.Promotion == 0))) And (Search_Futility.PutsInCheck == 0))
     {
@@ -18164,13 +18110,13 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
     }
     If (((Quiescence And (CheckedState[Search_Futility.Ply] == 0)) And (Search_Futility.From > 0)) And ((((Not ((Search_Futility.Target == 0))) And (abs(Search_Futility.Target) < abs(Search_Futility.Source))) And (Not ((StaticEval<Nullable>[Search_Futility.Ply] == Const.Null)))) And (SearchEval<Nullable>[Search_Futility.Ply] > (0 - Const.AbsMinCheckmateEval))))
     {
-        If (((Ret.Search_Futility.IsMoveMade == 0) And ((Search_Futility.ToRank > 1) And (Search_Futility.ToRank < 8))) And (Not ((PieceMaterial[abs(Search_Futility.Source)] > (PieceMaterial[abs(Search_Futility.Target)] + 96)))))
+        If (((Search_Futility.ToRank > 1) And (Search_Futility.ToRank < 8)) And (Not ((PieceMaterial[abs(Search_Futility.Source)] > (PieceMaterial[abs(Search_Futility.Target)] + 96)))))
         {
             Ret.SEE.Ok = 1;
         }
         Else
         {
-            Call Search_FutilitySEE(Search_Futility.Ply)(Ret.Search_Futility.IsMoveMade)((Glob.Config.IsScratch3 == 0))(-96);
+            Call SEE(Search_Futility.Ply)((Glob.Config.IsScratch3 == 0))(-96);
         }
         If (Ret.SEE.Ok == 0)
         {
@@ -18245,6 +18191,21 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
         }
         If (Not (((Search_Futility.FutilityMargin<Nullable> + 0) == (Const.Null + 0))))
         {
+            If (StaticEval<Nullable>[Search_Futility.Ply] == Const.Null)
+            {
+                Call RevertMove(Search_Futility.Ply);
+                Call GetStaticEval(Search_Futility.Ply);
+                Call ApplyMove(Search_Futility.Ply);
+                List.ReplaceItem(PutsInCheck, Search_Futility.Ply, Search_Futility.PutsInCheck);
+                If Quiescence
+                {
+                    Glob.Stats.NodeCountQuiescence += -1;
+                }
+                Else
+                {
+                    Glob.Stats.NodeCount += -1;
+                }
+            }
             Search_Futility.StaticEval<Nullable> = StaticEval<Nullable>[Search_Futility.Ply];
             If (Not ((Search_Futility.StaticEval<Nullable> == Const.Null)))
             {
@@ -18260,13 +18221,13 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
                     {
                         If (Not (((abs(Search_Futility.Target) > abs(Search_Futility.Source)) And (Search_Futility.Promotion == 0))))
                         {
-                            If (((Ret.Search_Futility.IsMoveMade == 0) And ((Search_Futility.ToRank > 1) And (Search_Futility.ToRank < 8))) And (Search_Futility.Target == 0))
+                            If (((Search_Futility.ToRank > 1) And (Search_Futility.ToRank < 8)) And (Search_Futility.Target == 0))
                             {
                                 Ret.SEE.Ok = 0;
                             }
                             Else
                             {
-                                Call Search_FutilitySEE(Search_Futility.Ply)(Ret.Search_Futility.IsMoveMade)((Glob.Config.IsScratch3 == 0))(1);
+                                Call SEE(Search_Futility.Ply)((Glob.Config.IsScratch3 == 0))(1);
                             }
                             If (Ret.SEE.Ok == 0)
                             {
@@ -18354,7 +18315,7 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
                     }
                     If (Search_Futility.IsSeeNeeded == 1)
                     {
-                        Call Search_FutilitySEE(Search_Futility.Ply)(Ret.Search_Futility.IsMoveMade)((Glob.Config.IsScratch3 == 0))(Search_Futility.SeeThreshold);
+                        Call SEE(Search_Futility.Ply)((Glob.Config.IsScratch3 == 0))(Search_Futility.SeeThreshold);
                         If (Ret.SEE.Ok == 0)
                         {
                             Ret.Search_Futility.IsFutile = 1;
@@ -18367,7 +18328,7 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
     Call //("Quiescence: a quiet move not in check is pruned when SEE < -96; quiet check evasions after the second are pruned");
     If ((Quiescence And (Ret.Search_Futility.IsFutile == 0)) And (((Search_Futility.Target == 0) And (Search_Futility.Promotion == 0)) And ((CheckedState[Search_Futility.Ply] == 0) And (SearchEval<Nullable>[Search_Futility.Ply] > (0 - Const.AbsMinCheckmateEval)))))
     {
-        Call Search_FutilitySEE(Search_Futility.Ply)(Ret.Search_Futility.IsMoveMade)((Glob.Config.IsScratch3 == 0))(-96);
+        Call SEE(Search_Futility.Ply)((Glob.Config.IsScratch3 == 0))(-96);
         If (Ret.SEE.Ok == 0)
         {
             Ret.Search_Futility.IsFutile = 1;
@@ -18386,15 +18347,6 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
     }
 }
 
-Define Search_FutilitySEE(string MovePly)(string MoveMade)(bool WithPinFilter)(string Threshold) (warp=true)
-{
-    If (MoveMade == 0)
-    {
-        Call ApplyMove(MovePly);
-        Ret.Search_Futility.IsMoveMade = 1;
-    }
-    Call SEE(MovePly)(WithPinFilter)(Threshold);
-}
 
 Define Search_GetReduction(string Horizon)(string Ply)(bool Cutnode) (warp=true)
 {
@@ -18730,7 +18682,6 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     {
         If (CheckedState[Search_Main.Ply] == 0)
         {
-            Call GetStaticEval(Search_Main.Ply);
             If ((((Search_Main.Ply > 1) And (Search_Main.ExcludedMove == 0)) And (IIDState[Search_Main.Ply] == 0)) And (SingularState[Search_Main.Ply] == 0))
             {
                 Search_Main.PrevMove<Nullable> = AppliedMove<Nullable>[(Search_Main.Ply - 1)];
@@ -18770,7 +18721,6 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
         {
             If (((Search_Main.Ply > 1) And (Search_Main.ExcludedMove == 0)) And ((CheckedState[Search_Main.Ply] == 0) And (IsPvNode[Search_Main.Ply] == 0)))
             {
-                Call GetStaticEval(Search_Main.Ply);
                 If ((Not ((StaticEval<Nullable>[Search_Main.Ply] == Const.Null))) And (Not ((StaticEval<Nullable>[(Search_Main.Ply - 1)] == Const.Null))))
                 {
                     Call //("Hindsight depth adjustment after a reduced parent: eval + parent eval <= 0: one ply deeper; >= 116: one ply shallower");
@@ -18838,17 +18788,13 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                                 Search_Main.IsLegalPicked = 1;
                                 If (PickMoveRes[Search_Main.Ply] == 1)
                                 {
+                                    Call GetStaticEval(Search_Main.Ply);
+                                    Call ApplyMove(Search_Main.Ply);
                                     Call IsMoveLegalFast(Search_Main.Ply);
                                     If (Ret.IsMoveLegalFast.IsLegal == 1)
                                     {
+                                        Call RevertMove(Search_Main.Ply);
                                         Search_Main.IsLegalPicked = 0;
-                                    }
-                                    Else
-                                    {
-                                        If (Ret.IsMoveLegalFast.IsMoveMade == 0)
-                                        {
-                                            Call ApplyMove(Search_Main.Ply);
-                                        }
                                     }
                                 }
                             }
@@ -19132,17 +19078,18 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
             Search_Main.IsLegalPicked = 1;
             If (PickMoveRes[Search_Main.Ply] == 1)
             {
+                Call ApplyMove(Search_Main.Ply);
                 Call IsMoveLegalFast(Search_Main.Ply);
-                Search_Main.IsMoveMade = Ret.IsMoveLegalFast.IsMoveMade;
                 If (Ret.IsMoveLegalFast.IsLegal == 1)
                 {
+                    Call RevertMove(Search_Main.Ply);
                     Search_Main.IsLegalPicked = 0;
                 }
                 Else
                 {
                     If ((Not (Quiescence)) And ((Moves[(((Search_Main.Ply - 1) * Const.MaxMovesPerGeneration) + MovesIdx[Search_Main.Ply])] + 0) == (Search_Main.ExcludedMove + 0)))
                     {
-                        Call Search_DiscardMove(Search_Main.Ply)(Search_Main.IsMoveMade);
+                        Call RevertMove(Search_Main.Ply);
                         Search_Main.IsLegalPicked = 0;
                     }
                 }
@@ -19166,26 +19113,16 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
             List.ReplaceItem(PutsInCheck, Search_Main.Ply, Search_Main.GivesCheck);
             Call Search_Futility(SPDepth[Search_Main.Ply])(Search_Main.Ply)(Quiescence);
             Search_Main.IsSkipped = Ret.Search_Futility.IsFutile;
-            Search_Main.IsMoveMade = Ret.Search_Futility.IsMoveMade;
             If (((Search_Main.IsSkipped == 0) And Quiescence) And ((PickedLegalMovesCount[Search_Main.Ply] > 2) And ((Not ((SearchEval<Nullable>[Search_Main.Ply] == Const.Null))) And (SearchEval<Nullable>[Search_Main.Ply] > -40000))))
             {
                 If ((CheckedState[Search_Main.Ply] == 0) And (Search_Main.GivesCheck == 0))
                 {
                     Search_Main.QSCurrent = Moves[(((Search_Main.Ply - 1) * Const.MaxMovesPerGeneration) + MovesIdx[Search_Main.Ply])];
-                    If (((Search_Main.IsMoveMade == 0) Or (PromotionPieces[Search_Main.Ply] == 0)) And (Not (((floor(Search_Main.QSCurrent) - (100 * floor((Search_Main.QSCurrent / 100)))) == (floor(AppliedMove<Nullable>[(Search_Main.Ply - 1)]) - (100 * floor((AppliedMove<Nullable>[(Search_Main.Ply - 1)] / 100))))))))
+                    If ((PromotionPieces[Search_Main.Ply] == 0) And (Not (((floor(Search_Main.QSCurrent) - (100 * floor((Search_Main.QSCurrent / 100)))) == (floor(AppliedMove<Nullable>[(Search_Main.Ply - 1)]) - (100 * floor((AppliedMove<Nullable>[(Search_Main.Ply - 1)] / 100))))))))
                     {
                         Search_Main.IsSkipped = 1;
                     }
                 }
-            }
-            If ((Search_Main.IsMoveMade == 0) And (Search_Main.IsSkipped == 0))
-            {
-                Call ApplyMove(Search_Main.Ply);
-                Search_Main.IsMoveMade = 1;
-            }
-            If ((Search_Main.IsMoveMade == 1) And (Search_Main.GivesCheck == 1))
-            {
-                List.ReplaceItem(PutsInCheck, Search_Main.Ply, Search_Main.GivesCheck);
             }
             If ((Search_Main.Ply == 1) And (List.Length(RootExcludedMoves) > 0))
             {
@@ -19203,7 +19140,7 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                 {
                     Call Search_CollectStats(SPDepth[Search_Main.Ply])(Search_Main.Ply)(Quiescence)(Const.Prof.DeltaHits)(Const.Prof.FutilityHits);
                 }
-                Call Search_DiscardMove(Search_Main.Ply)(Search_Main.IsMoveMade);
+                Call RevertMove(Search_Main.Ply);
                 If ((Search_Main.Ply == 1) And (Glob.Search.IsTimeout == 0))
                 {
                     Call GetCurrentMove(Search_Main.Ply);
@@ -19644,6 +19581,7 @@ Define Search_NullMovePruning(string Horizon)(string Ply)(bool Cutnode)(bool Qui
                 }
                 If (((PlyIsOwn[Ply] == 1) And ((Glob.Board.OwnQueenCount + Glob.Board.OwnRBKCount) > 0)) Or ((PlyIsOwn[Ply] == 0) And ((Glob.Board.OppQueenCount + Glob.Board.OppRBKCount) > 0)))
                 {
+                    Call GetStaticEval(Ply);
                     Search_NullMovePruning.Eval<Nullable> = StaticEval<Nullable>[Ply];
                     If (Not ((Search_NullMovePruning.Eval<Nullable> == Const.Null)))
                     {
@@ -19743,6 +19681,7 @@ Define Search_Razoring(string Horizon)(string Ply)(bool Quiescence) (warp=true)
         {
             Call Profile_CountByHorizon(Const.Prof.RazoringCalls)(Horizon)(Ply);
         }
+        Call GetStaticEval(Ply);
         If (Not ((StaticEval<Nullable>[Ply] == Const.Null)))
         {
             Call //("Razoring at depth < 5: static score + 347 * depth * 23 / 40 not above alpha and no quiet hash move: a quiescence search not above alpha gives the score");
@@ -19792,6 +19731,7 @@ Define Search_ReverseFutilityPruning(string Horizon)(string Ply) (warp=true)
         {
             Call Profile_CountByHorizon(Const.Prof.RFPCalls)(Horizon)(Ply);
         }
+        Call GetStaticEval(Ply);
         Search_ReverseFutilityPruning.Eval<Nullable> = StaticEval<Nullable>[Ply];
         If (Not ((Search_ReverseFutilityPruning.Eval<Nullable> == Const.Null)))
         {
