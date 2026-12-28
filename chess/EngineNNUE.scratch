@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4452 (27.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4455 (28.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -10255,11 +10255,14 @@ Define NNUE_DecodeNetwork (warp=true)
 
 Define NNUE_EnsureSlot(string Ply) (warp=true)
 {
-    If ((NNUE_SlotIsStale[Ply] == 1) And (Ply > 0))
+    If (Ply > 0)
     {
-        Call NNUE_EnsureSlot((Ply - 1));
-        Call NNUE_BuildSlot(Ply);
-        List.ReplaceItem(NNUE_SlotIsStale, Ply, 0);
+        If (NNUE_SlotIsStale[Ply] == 1)
+        {
+            Call NNUE_EnsureSlot((Ply - 1));
+            Call NNUE_BuildSlot(Ply);
+            List.ReplaceItem(NNUE_SlotIsStale, Ply, 0);
+        }
     }
 }
 
@@ -13329,12 +13332,17 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
     Search_Futility.Move = AppliedMove<Nullable>[Search_Futility.Ply];
     Search_Futility.SrcIdx = floor((Search_Futility.Move / 100));
     Search_Futility.TgtIdx = (floor(Search_Futility.Move) - (100 * Search_Futility.SrcIdx));
-    Search_Futility.TgtRank = IdxToRank[Search_Futility.TgtIdx];
+    Search_Futility.TgtRank = 0;
+    Search_Futility.IsUnmade = 0;
+    If (Search_Futility.SrcIdx > 0)
+    {
+        Search_Futility.TgtRank = IdxToRank[Search_Futility.TgtIdx];
+        Search_Futility.IsUnmade = ((Not (((Board[Search_Futility.SrcIdx] + 0) == 0))) + 0);
+    }
     Search_Futility.SrcPiece = SrcPieces[Search_Futility.Ply];
     Search_Futility.TgtPiece = TgtPieces[Search_Futility.Ply];
     Search_Futility.Promotion = PromotionPieces[Search_Futility.Ply];
     Search_Futility.PutsInCheck = (PutsInCheck[Search_Futility.Ply] + 0);
-    Search_Futility.IsUnmade = ((Not (((Board[Search_Futility.SrcIdx] + 0) == 0))) + 0);
     If (((((Not (Quiescence)) And (Search_Futility.TgtPiece == 0)) And (Search_Futility.PutsInCheck == 0)) And (SPSkipQuiets[Search_Futility.Ply] == 1)) And (Search_Futility.Promotion == 0))
     {
         Ret.Search_Futility.IsFutile = 1;
@@ -13490,7 +13498,6 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
                     Else
                     {
                         Ret.Search_Futility.IsFutile = 1;
-                        List.ReplaceItem(SPSkipQuiets, Search_Futility.Ply, 1);
                     }
                 }
             }
@@ -13515,7 +13522,6 @@ Define Search_Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
                     If ((Search_Futility.QuietHistory<Nullable> < ((-2242 * Search_Futility.Horizon) - 1315)) And (Search_Futility.LmrDepth < 6))
                     {
                         Ret.Search_Futility.IsFutile = 1;
-                        List.ReplaceItem(SPSkipQuiets, Search_Futility.Ply, 1);
                     }
                 }
                 Else
@@ -14363,24 +14369,28 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
             {
                 Search_Main.UnmadeMove = Moves[(((Search_Main.Ply - 1) * Const.MaxMovesPerGeneration) + MovesIdx[Search_Main.Ply])];
                 Search_Main.UnmadeSrcIdx = floor((Search_Main.UnmadeMove / 100));
-                Search_Main.UnmadeTgtIdx = (floor(Search_Main.UnmadeMove) - (100 * Search_Main.UnmadeSrcIdx));
-                Search_Main.UnmadeSrcPiece = (Board[Search_Main.UnmadeSrcIdx] + 0);
-                Search_Main.UnmadeTgtPiece = (Board[Search_Main.UnmadeTgtIdx] + 0);
-                Search_Main.UnmadeCaptureSqIdx = Search_Main.UnmadeTgtIdx;
-                If (abs(Search_Main.UnmadeSrcPiece) == GoK_EnginePawn)
+                Search_Main.IsUnmade = 0;
+                If (Search_Main.UnmadeSrcIdx > 0)
                 {
-                    Search_Main.UnmadeTgtRank = IdxToRank[Search_Main.UnmadeTgtIdx];
-                    If ((Search_Main.UnmadeTgtRank == 1) Or (Search_Main.UnmadeTgtRank == 8))
+                    Search_Main.UnmadeTgtIdx = (floor(Search_Main.UnmadeMove) - (100 * Search_Main.UnmadeSrcIdx));
+                    Search_Main.UnmadeSrcPiece = (Board[Search_Main.UnmadeSrcIdx] + 0);
+                    Search_Main.UnmadeTgtPiece = (Board[Search_Main.UnmadeTgtIdx] + 0);
+                    Search_Main.UnmadeCaptureSqIdx = Search_Main.UnmadeTgtIdx;
+                    If (abs(Search_Main.UnmadeSrcPiece) == GoK_EnginePawn)
                     {
-                        Search_Main.UnmadeCaptureSqIdx = 0;
+                        Search_Main.UnmadeTgtRank = IdxToRank[Search_Main.UnmadeTgtIdx];
+                        If ((Search_Main.UnmadeTgtRank == 1) Or (Search_Main.UnmadeTgtRank == 8))
+                        {
+                            Search_Main.UnmadeCaptureSqIdx = 0;
+                        }
+                        If ((Search_Main.UnmadeTgtPiece == 0) And (Not ((IdxToFile[Search_Main.UnmadeSrcIdx] == IdxToFile[Search_Main.UnmadeTgtIdx]))))
+                        {
+                            Search_Main.UnmadeCaptureSqIdx = 0;
+                        }
                     }
-                    If ((Search_Main.UnmadeTgtPiece == 0) And (Not ((IdxToFile[Search_Main.UnmadeSrcIdx] == IdxToFile[Search_Main.UnmadeTgtIdx]))))
-                    {
-                        Search_Main.UnmadeCaptureSqIdx = 0;
-                    }
+                    Call IsOrdinaryMove(Search_Main.Ply)(Search_Main.UnmadeMove)(Search_Main.UnmadeSrcPiece)(Search_Main.UnmadeCaptureSqIdx);
+                    Search_Main.IsUnmade = Ret.IsOrdinaryMove.IsOrdinary;
                 }
-                Call IsOrdinaryMove(Search_Main.Ply)(Search_Main.UnmadeMove)(Search_Main.UnmadeSrcPiece)(Search_Main.UnmadeCaptureSqIdx);
-                Search_Main.IsUnmade = Ret.IsOrdinaryMove.IsOrdinary;
                 If (Search_Main.IsUnmade == 1)
                 {
                     List.ReplaceItem(AppliedMove<Nullable>, Search_Main.Ply, Search_Main.UnmadeMove);
@@ -14631,15 +14641,6 @@ Define Search_Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                                     }
                                 }
                             }
-                        }
-                    }
-                    If (Not (Quiescence))
-                    {
-                        If (LMRState[Search_Main.Ply] > 1)
-                        {
-                            Search_Main.BonusSlope = ((8 * SPNewDepth[Search_Main.Ply]) + 240);
-                            Search_Main.BonusOffset = 276;
-                            Search_Main.BonusMax = 1907;
                         }
                     }
                 }
@@ -15425,8 +15426,6 @@ Define SEE(string MovePly)(bool WithPinFilter)(string Threshold) (warp=true)
     Call //("Discovered check: if the last capture opened a line from an enemy slider to the recapturing side's king, only the king may recapture (KingOnly)");
     Call //("Collect the recapturing side's pieces that attack the target (pawns only diagonally); skip pinned pieces: moving off the line to their own king would expose it to check, unless the capture stays on that line");
     Call //("SEE: each side recaptures with its cheapest piece (lowest material value). Only one such piece here: it recaptures, no sort needed");
-    Call //("Several cheapest pieces (equal material value, e.g. two knights): the old QuickSort order decides which one recaptures; kept so SEE results stay identical");
-    Call //("CalcMovesMoveList / ScoreList are saved before the first tie sort of a run and restored at its end");
     SEE.FirstRecaptureChoice = 0;
     SEE.FirstRecaptureChoices = 1;
     Repeat Until ((SEE.FirstRecaptureChoice > 0) And ((Ret.SEE.IsOK == 0) Or (Not ((SEE.FirstRecaptureChoice < SEE.FirstRecaptureChoices)))))
