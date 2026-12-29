@@ -3,7 +3,7 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4461 (28.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4462 (29.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -7229,6 +7229,7 @@ Define ExportBoardFEN(string Ply) (warp=true)
     Repeat Until (ExportBoardFEN.SquareIdx > 64)
     {
         ExportBoardFEN.Piece = GoK_Board[ExportBoardFEN.SquareIdx];
+        ExportBoardFEN.PieceChar = " ";
         Call GetPieceChar(ExportBoardFEN.Piece)(ExportBoardFEN.PieceChar);
         ExportBoardFEN.PieceChar = Ret.GetPieceChar.Char;
         If (ExportBoardFEN.Piece == 0)
@@ -9392,6 +9393,10 @@ Define ImportFEN(string FenText) (warp=true)
         ImportFEN.HalfCount += 1;
         List.Add(BoardHistoryFiftyMoves, ImportFEN.HalfCount);
     }
+    If (ImportFEN.HalfCount == 0)
+    {
+        List.Add(BoardHistoryFiftyMoves, 0);
+    }
 }
 
 Define InitBook (warp=true)
@@ -10058,6 +10063,14 @@ Define InitEngine (warp=true)
     GoK_PlayerKingsideCastling = 67;
     GoK_EngineQueensideCastling = 66;
     GoK_PlayerQueensideCastling = 68;
+    Glob.Board.HasEngineCastled = 0;
+    Glob.Board.HasEngineKingMoved = 0;
+    Glob.Board.HasEngineRookKSMoved = 0;
+    Glob.Board.HasEngineRookQSMoved = 0;
+    Glob.Board.HasPlayerCastled = 0;
+    Glob.Board.HasPlayerKingMoved = 0;
+    Glob.Board.HasPlayerRookKSMoved = 0;
+    Glob.Board.HasPlayerRookQSMoved = 0;
     Call InitCastlingKingSquares;
     Call //("Piece codes on the board: material value, positive for the own side and negative for the opponent");
     GoK_Empty = 0;
@@ -16408,6 +16421,9 @@ Define QuickSortImpl(string Low)(string High) (warp=true)
 
 Define ResetSearchInfo (warp=true)
 {
+    Search.MinNmpPly = 0;
+    Search.Main.ClockCountdown = 0;
+    Glob.Search.IterationBestMove = 0;
     Glob.Info.Nodes = 0;
     Glob.Info.NodesQ = 0;
     Glob.Info.Moves = 0;
@@ -17227,7 +17243,7 @@ Define Search(string Alpha)(string Beta)(string Horizon)(string Ply)(bool Initia
     Glob.Info.Moves += Glob.Stats.MoveCount;
     Glob.Info.MovesQ += Glob.Stats.MoveCountQuiescence;
     Call //("A search that beat alpha with no root move excluded leaves its PV as the first move-ordering choice of the next search");
-    If ((((Not ((Ret.Search.Move == 0))) And (Ret.Search.Eval<Nullable> > Alpha)) And (Not ((Ret.Search.Eval<Nullable> == Const.Null)))) And (List.Length(RootExcludedMoves) == 0))
+    If (((Not ((Ret.Search.Move == 0))) And (Ret.Search.Eval<Nullable> > Alpha)) And (Not ((Ret.Search.Eval<Nullable> == Const.Null))))
     {
         List.DeleteAll(Search.Stack.PVStablePrev);
         Search.PVStableIdx = 1;
@@ -18185,7 +18201,7 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
             Call Search.Main(Search.Stack.Alphas[Search.Main.Ply])(Search.Stack.Betas[Search.Main.Ply])((Search.Stack.Horizon[Search.Main.Ply] - 3))(Search.Main.Ply)((Search.Stack.Cutnode[Search.Main.Ply] == 1))(Quiescence)(Search.Main.ExcludedMove);
             Search.Main.Ply = (Ply + 0);
             Search.Main.ExcludedMove = (ExcludedMove + 0);
-            Call Search.Main(Search.Stack.AlphasOld<Nullable>[Search.Main.Ply])(Search.Stack.Betas[Search.Main.Ply])(Search.Stack.Horizon[Search.Main.Ply])(Search.Main.Ply)((Search.Stack.Cutnode[Search.Main.Ply] == 1))(Quiescence)(Search.Main.ExcludedMove);
+            Call Search.Main(Search.Stack.AlphasOld<Nullable>[Search.Main.Ply])(Search.Stack.Betas[Search.Main.Ply])(Horizon)(Search.Main.Ply)((Search.Stack.Cutnode[Search.Main.Ply] == 1))(Quiescence)(Search.Main.ExcludedMove);
             Search.Main.Ply = (Ply + 0);
             Search.Main.ExcludedMove = (ExcludedMove + 0);
             List.ReplaceItem(Search.Stack.IIDState, Search.Main.Ply, 0);
@@ -18487,15 +18503,6 @@ Define Search.MoveLoop(string Ply)(bool Quiescence)(string ExcludedMove) (warp=t
                     {
                         Search.Main.MoveState = Const.MoveState.Skip;
                     }
-                }
-            }
-            If ((Search.Main.Ply == 1) And (List.Length(RootExcludedMoves) > 0))
-            {
-                Call GetCurrentMove(Search.Main.Ply);
-                If List.ContainsItem(RootExcludedMoves, Ret.GetCurrentMove.Move)
-                {
-                    List.ReplaceItem(Search.Stack.LMRMoveCount, Search.Main.Ply, (Search.Stack.LMRMoveCount[Search.Main.Ply] - 1));
-                    Search.Main.MoveState = Const.MoveState.Skip;
                 }
             }
             If (Search.Main.MoveState == Const.MoveState.Skip)
@@ -19405,12 +19412,12 @@ Define Search.TTProbeEval(string Horizon)(string Ply)(bool Cutnode)(bool Quiesce
                     }
                     Else
                     {
-                        If (((Search.TTProbeEval.Rule50 < 90) And (Not ((Search.TTProbeEval.TTHorizon<Nullable> < Horizon)))) And (Cutnode Or (Not ((Search.TTProbeEval.TTEval<Nullable> > Search.Stack.Alphas[Ply])))))
+                        If ((Not ((Search.TTProbeEval.TTHorizon<Nullable> < Horizon))) And (Cutnode Or (Not ((Search.TTProbeEval.TTEval<Nullable> > Search.Stack.Alphas[Ply])))))
                         {
                             Search.TTProbeEval.IsTTCutoffAllowed = 1;
                         }
                     }
-                    If (Search.TTProbeEval.IsTTCutoffAllowed == 1)
+                    If ((Search.TTProbeEval.Rule50 < 90) And (Search.TTProbeEval.IsTTCutoffAllowed == 1))
                     {
                         Search.TTProbeEval.IsTTCutoff = 0;
                         If (Search.TTProbeEval.TTType == Const.TTType.Exact)
@@ -20126,7 +20133,6 @@ Define SearchWrapper.Prepare (warp=true)
     Glob.Search.IsDone = 0;
     Glob.Search.IterationIdx<Nullable> = 1;
     Glob.UI.Depth = Operator.Join("D: ", Glob.Search.IterationIdx<Nullable>);
-    Glob.Search.IterationBestMove = 0;
     Glob.Search.BestMoveEval<Nullable> = Const.Null;
     Glob.UI.Eval = "EV: 0";
 }
