@@ -3,7 +3,8 @@
 WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4462 (29.12.2026) by ArnoHu";
+    Glob.Game.IsExecutionRunning = 0;
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4462 (30.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -440,6 +441,7 @@ WhenBroadcastReceived(dci new game)
     Glob.Config.IsTimeModelLogged = 0;
     Glob.SearchWrapper.PrevMoveEval<Nullable> = Const.Null;
     Glob.SearchWrapper.AvgCompletedDepth<Nullable> = Const.Null;
+    Glob.SearchWrapper.TimeReduction = 1;
 }
 
 WhenBroadcastReceived(dci register)
@@ -1124,8 +1126,8 @@ Define AddMoveImpl(string SourceIdx)(string TargetIdx)(string Ply)(bool Captures
         }
     }
     List.Add(CalcMovesMoveList, AddMoveImpl.Move);
-    Call MoveScore(AddMoveImpl.MovingPiece)(Board[(TargetIdx + 0)])(SourceIdx)(TargetIdx)(AddMoveImpl.Move)(Ply);
-    List.Add(CalcMovesScoreList, Ret.MoveScore.Score);
+    Call GetMoveScore(AddMoveImpl.MovingPiece)(Board[(TargetIdx + 0)])(SourceIdx)(TargetIdx)(AddMoveImpl.Move)(Ply);
+    List.Add(CalcMovesScoreList, Ret.GetMoveScore.Score);
 }
 
 Define AddMoveImplLookup(string SourceIdx)(string TargetIdx)(string Ply)(bool CapturesOnly)(bool IsKing) (warp=true)
@@ -1338,8 +1340,8 @@ Define AddSpecialMove(string Move)(string Ply) (warp=true)
     {
         AddSpecialMove.MovingPiece = (0 - AddSpecialMove.SourcePiece);
     }
-    Call MoveScore(AddSpecialMove.MovingPiece)(0)(AddSpecialMove.SourceIdx)(AddSpecialMove.TargetIdx)(Move)(Ply);
-    List.Add(CalcMovesScoreList, Ret.MoveScore.Score);
+    Call GetMoveScore(AddSpecialMove.MovingPiece)(0)(AddSpecialMove.SourceIdx)(AddSpecialMove.TargetIdx)(Move)(Ply);
+    List.Add(CalcMovesScoreList, Ret.GetMoveScore.Score);
 }
 
 Define AddTestCase(string FEN)(string AlgebraicNotation1)(string AlgebraicNotation2)(string AlgebraicNotation3)(string AlgebraicNotation4)(string AlgebraicNotation5) (warp=true)
@@ -1972,7 +1974,7 @@ Define Base32ToDec(string Text)(string Offset)(string Factor)(string ListName) (
 Define CalcAttacked(string CheckingPly) (warp=true)
 {
     Call //("Check test: do the pieces of the side to move at CheckingPly (PlyIsEngine = 1: Engine, 0: Player) attack the other king? Result in IsPlayerChecked / IsEngineChecked");
-    CalcAttacked.IsChecked = 0;
+    Ret.CalcAttacked.IsChecked = 0;
     CalcAttacked.IsEngine = Search.Stack.PlyIsEngine[CheckingPly];
     CalcAttacked.AttackerSign = (1 - (2 * (CalcAttacked.IsEngine == 0)));
     CalcAttacked.SquareIdx = 1;
@@ -1983,18 +1985,18 @@ Define CalcAttacked(string CheckingPly) (warp=true)
             Call IsCheckingPiece(CalcAttacked.SquareIdx);
             If (Ret.IsCheckingPiece.IsChecking == 1)
             {
-                CalcAttacked.IsChecked = 1;
+                Ret.CalcAttacked.IsChecked = 1;
             }
         }
         CalcAttacked.SquareIdx += 1;
     }
     If (CalcAttacked.IsEngine == 1)
     {
-        Glob.Board.IsPlayerChecked = CalcAttacked.IsChecked;
+        Glob.Board.IsPlayerChecked = Ret.CalcAttacked.IsChecked;
     }
     Else
     {
-        Glob.Board.IsEngineChecked = CalcAttacked.IsChecked;
+        Glob.Board.IsEngineChecked = Ret.CalcAttacked.IsChecked;
     }
 }
 
@@ -3880,16 +3882,21 @@ Define EvaluatePostProcess(string Ply)(string Eval) (warp=true)
                         EvaluatePostProcess.TheirRelRank = ((Not ((EvaluatePostProcess.TheirRank == 0))) * (EvaluatePostProcess.TheirRank + (EvaluatePostProcess.IsPlayerSide * (9 - (2 * EvaluatePostProcess.TheirRank)))));
                         If (EvaluatePostProcess.PawnRelRank > EvaluatePostProcess.TheirRelRank)
                         {
+                            EvaluatePostProcess.AdjacentTheirRelRank = 0;
                             If (EvaluatePostProcess.File > 1)
                             {
                                 EvaluatePostProcess.TheirRank = PawnAdvancePerFile[((EvaluatePostProcess.File + EvaluatePostProcess.TheirOffset) - 1)];
                                 EvaluatePostProcess.AdjacentTheirRelRank = ((Not ((EvaluatePostProcess.TheirRank == 0))) * (EvaluatePostProcess.TheirRank + (EvaluatePostProcess.IsPlayerSide * (9 - (2 * EvaluatePostProcess.TheirRank)))));
                             }
-                            If ((Not ((EvaluatePostProcess.PawnRelRank < EvaluatePostProcess.AdjacentTheirRelRank))) Or (EvaluatePostProcess.File == 1))
+                            If (Not ((EvaluatePostProcess.PawnRelRank < EvaluatePostProcess.AdjacentTheirRelRank)))
                             {
-                                EvaluatePostProcess.TheirRank = PawnAdvancePerFile[((EvaluatePostProcess.File + EvaluatePostProcess.TheirOffset) + 1)];
-                                EvaluatePostProcess.AdjacentTheirRelRank = ((Not ((EvaluatePostProcess.TheirRank == 0))) * (EvaluatePostProcess.TheirRank + (EvaluatePostProcess.IsPlayerSide * (9 - (2 * EvaluatePostProcess.TheirRank)))));
-                                If ((Not ((EvaluatePostProcess.PawnRelRank < EvaluatePostProcess.AdjacentTheirRelRank))) Or (EvaluatePostProcess.File == 8))
+                                EvaluatePostProcess.AdjacentTheirRelRank = 0;
+                                If (EvaluatePostProcess.File < 8)
+                                {
+                                    EvaluatePostProcess.TheirRank = PawnAdvancePerFile[((EvaluatePostProcess.File + EvaluatePostProcess.TheirOffset) + 1)];
+                                    EvaluatePostProcess.AdjacentTheirRelRank = ((Not ((EvaluatePostProcess.TheirRank == 0))) * (EvaluatePostProcess.TheirRank + (EvaluatePostProcess.IsPlayerSide * (9 - (2 * EvaluatePostProcess.TheirRank)))));
+                                }
+                                If (Not ((EvaluatePostProcess.PawnRelRank < EvaluatePostProcess.AdjacentTheirRelRank)))
                                 {
                                     EvaluatePostProcess.PromotionSquareIdx = (EvaluatePostProcess.PromoBase + EvaluatePostProcess.File);
                                     EvaluatePostProcess.MovesToQueen = (8 - EvaluatePostProcess.PawnRelRank);
@@ -5094,6 +5101,126 @@ Define GetMoveNotation(num Move) (warp=true)
                     {
                         Ret.GetMoveNotation.Notation = Operator.Join(Ret.GetMoveNotation.Notation, "=N");
                     }
+                }
+            }
+        }
+    }
+}
+
+Define GetMoveScore(string SourcePieceParam)(string TargetPieceParam)(string SourceIdx)(string TargetIdx)(string Move)(string Ply) (warp=true)
+{
+    GetMoveScore.SourcePieceParam = (SourcePieceParam + 0);
+    GetMoveScore.TargetPieceParam = (TargetPieceParam + 0);
+    GetMoveScore.SourceIdx = (SourceIdx + 0);
+    GetMoveScore.TargetIdx = (TargetIdx + 0);
+    GetMoveScore.Move = (Move + 0);
+    GetMoveScore.Ply = (Ply + 0);
+    Call //("Move score bands, picked in this order: 9100000 hash move, 8000000 evasion, 7100000 good capture, 7000000 queen promotion, 6000000 / 5000000 killer moves, 4000000 counter move, 2100000 quiet move, 1000000 losing capture; each band + its own ordering terms");
+    Ret.GetMoveScore.Score = 0;
+    If ((Search.Stack.PickedPseudoLegalMovesCount[GetMoveScore.Ply] + 0) > 0)
+    {
+        Call IsMovePicked(GetMoveScore.Ply)(GetMoveScore.Move)(Search.Stack.PickedPseudoLegalMovesCount[GetMoveScore.Ply]);
+        If (Ret.IsMovePicked.Picked == 1)
+        {
+            Ret.GetMoveScore.Score = Ret.IsMovePicked.Score;
+            Stop(this script);
+        }
+    }
+    GetMoveScore.IsEnPassant = (((((GetMoveScore.TargetPieceParam == 0) And (Not ((GetMoveScore.SourceIdx == 0)))) And ((abs(GetMoveScore.SourcePieceParam) + 0) == (GoK_EnginePawn + 0))) And (Not (((IdxToFile[GetMoveScore.SourceIdx] + 0) == (IdxToFile[GetMoveScore.TargetIdx] + 0))))) + 0);
+    If (Search.Stack.CheckedState[GetMoveScore.Ply] == 1)
+    {
+        GetMoveScore.TargetPiece = GetMoveScore.TargetPieceParam;
+        If (Not ((GetMoveScore.Move == floor(GetMoveScore.Move))))
+        {
+            GetMoveScore.TargetPiece = (Board[GetMoveScore.TargetIdx] + 0);
+            GetMoveScore.IsEnPassant = 0;
+        }
+        If (GetMoveScore.IsEnPassant == 1)
+        {
+            GetMoveScore.TargetPiece = (0 - GetMoveScore.SourcePieceParam);
+        }
+        If ((((abs(GetMoveScore.SourcePieceParam) + 0) == (GoK_EngineKing + 0)) Or (BoardAttackedEvasionTarget[GetMoveScore.TargetIdx] == 1)) Or (GetMoveScore.IsEnPassant == 1))
+        {
+            Ret.GetMoveScore.Score = 8000000;
+            If (Not ((GetMoveScore.TargetPiece == 0)))
+            {
+                Ret.GetMoveScore.Score += (100000 + ((abs(GetMoveScore.TargetPiece) * 100) + (7 - abs(GetMoveScore.SourcePieceParam))));
+            }
+            Else
+            {
+                Call GetStats(GetMoveScore.SourcePieceParam)(GetMoveScore.Move)(GetMoveScore.Ply);
+                Ret.GetMoveScore.Score += ((2 * Ret.GetStats.MainScore) + (2 * Ret.GetStats.Cont1Score));
+            }
+            Stop(this script);
+        }
+    }
+    If (Not ((GetMoveScore.Move == floor(GetMoveScore.Move))))
+    {
+        If (floor(((GetMoveScore.Move * 10) % 10)) == 1)
+        {
+            GetMoveScore.PromoTo = floor((GetMoveScore.Move % 100));
+            GetMoveScore.PromoVictim = Board[GetMoveScore.PromoTo];
+            If (GetMoveScore.PromoVictim == 0)
+            {
+                Ret.GetMoveScore.Score = 7000000;
+            }
+            Else
+            {
+                GetMoveScore.PieceIdx = abs(GetMoveScore.PromoVictim);
+                GetMoveScore.BaseIdx = ((((abs(GetMoveScore.SourcePieceParam) - 1) * 384) + (((GetMoveScore.PieceIdx - 1) * 64) + GetMoveScore.PromoTo)) + (2304 * (GetMoveScore.SourcePieceParam < 0)));
+                Ret.GetMoveScore.Score = ((7000000 + (100000 * GetMoveScore.PieceIdx)) + HistoryCaptureScores[GetMoveScore.BaseIdx]);
+            }
+            Stop(this script);
+        }
+    }
+    Else
+    {
+        If ((Not ((GetMoveScore.TargetPieceParam == 0))) Or (GetMoveScore.IsEnPassant == 1))
+        {
+            GetMoveScore.TargetPiece = GetMoveScore.TargetPieceParam;
+            If (GetMoveScore.IsEnPassant == 1)
+            {
+                GetMoveScore.TargetPiece = (0 - GetMoveScore.SourcePieceParam);
+            }
+            GetMoveScore.VictimIdx = abs(GetMoveScore.TargetPiece);
+            GetMoveScore.BaseIdx = ((((abs(GetMoveScore.SourcePieceParam) - 1) * 384) + (((GetMoveScore.VictimIdx - 1) * 64) + GetMoveScore.TargetIdx)) + (2304 * (GetMoveScore.SourcePieceParam < 0)));
+            GetMoveScore.BaseScore = Const.CaptureGoodBaseScore;
+            If ((Not ((Search.Stack.PickCaptureStageDone[GetMoveScore.Ply] == 1))) And (Not ((Search.Stack.Quiescence[GetMoveScore.Ply] == 1))))
+            {
+                Call IsLosingCapture(GetMoveScore.Ply)(GetMoveScore.Move)(GetMoveScore.SourcePieceParam)(GetMoveScore.TargetPiece);
+                If (Ret.IsLosingCapture.IsLosing == 1)
+                {
+                    GetMoveScore.BaseScore = Const.CaptureBadBaseScore;
+                }
+            }
+            Ret.GetMoveScore.Score = ((GetMoveScore.BaseScore + CaptureVictimBonus[GetMoveScore.VictimIdx]) + floor((floor(((HistoryCaptureScores[GetMoveScore.BaseIdx] * 16287) / 10692)) / 8)));
+            Stop(this script);
+        }
+    }
+    Call GetStats(GetMoveScore.SourcePieceParam)(GetMoveScore.Move)(GetMoveScore.Ply);
+    GetMoveScore.MainHistoryTerm = (851 * floor(((Ret.GetStats.MainScore * 16334) / 7183)));
+    GetMoveScore.ContinuationHistoryTerm = floor(((((((1043 * (Ret.GetStats.Cont1Score + (Ret.GetStats.Cont1Score == -1))) + (951 * Ret.GetStats.Cont2Score)) + (561 * Ret.GetStats.Cont4Score)) + (293 * Ret.GetStats.Cont6Score)) * 16443) / 29952));
+    Ret.GetMoveScore.Score = (2100000 + floor(((GetMoveScore.MainHistoryTerm + GetMoveScore.ContinuationHistoryTerm) / 1024)));
+    Call //("Quiet check (the piece attacks the enemy king from its target square) with SEE >= -43: + 9994");
+    If ((((GetMoveScore.Move == floor(GetMoveScore.Move)) And (Not (((abs(GetMoveScore.SourcePieceParam) + 0) == (GoK_EngineKing + 0))))) And (Not ((GetMoveScore.SourcePieceParam == 0)))) And (GetMoveScore.SourceIdx > 0))
+    {
+        GetMoveScore.KingIdx = Glob.Board.EngineKingIdx;
+        If (Search.Stack.PlyIsEngine[GetMoveScore.Ply] == 1)
+        {
+            GetMoveScore.KingIdx = Glob.Board.PlayerKingIdx;
+        }
+        If (Not (((MoveHashDelta[(((abs(GetMoveScore.SourcePieceParam) * 10000) + ((GetMoveScore.TargetIdx * 100) + GetMoveScore.KingIdx)) + (60000 * (GetMoveScore.SourcePieceParam > 0)))] + 0) == 0)))
+        {
+            Call IsReachableForAttack(GetMoveScore.SourcePieceParam)(GetMoveScore.TargetIdx)(GetMoveScore.KingIdx);
+            If (Ret.IsReachableForAttack.IsReachable == 1)
+            {
+                GetMoveScore.SEEPly = (GetMoveScore.Ply + 2);
+                Call ApplyLight(GetMoveScore.SEEPly)(GetMoveScore.Move);
+                Call SEE(GetMoveScore.SEEPly)((1 == 1))(-43);
+                Call RevertLight(GetMoveScore.SEEPly);
+                If (Ret.SEE.IsOK == 1)
+                {
+                    Ret.GetMoveScore.Score += 9994;
                 }
             }
         }
@@ -7356,6 +7483,7 @@ Define InitGame (warp=true)
     Glob.Config.IsTimeModelLogged = 0;
     Glob.SearchWrapper.PrevMoveEval<Nullable> = Const.Null;
     Glob.SearchWrapper.AvgCompletedDepth<Nullable> = Const.Null;
+    Glob.SearchWrapper.TimeReduction = 1;
     Glob.Game.MoveSourceIdx = -1;
     Glob.Game.MoveTargetIdx = -1;
     GoK_ProgressChanged.Value = 0;
@@ -7889,7 +8017,11 @@ Define InitMovePosition(bool Init) (warp=true)
     {
         InitMovePosition.MetaState = "HCE";
     }
-    If (Init Or (Not ((InitMovePosition.MetaState == InitMovePosition.PrevMetaState))))
+    If Init
+    {
+        InitMovePosition.PrevMetaState = "";
+    }
+    If (Not ((InitMovePosition.MetaState == InitMovePosition.PrevMetaState)))
     {
         InitMovePosition.PrevMetaState = InitMovePosition.MetaState;
         If (Not (Init))
@@ -9355,7 +9487,7 @@ Define IsDrawByStalemate(string Ply) (warp=true)
 {
     Call //("Stalemate: the side to move is not in check and has no legal move");
     Call CalcAttacked((Ply + 1));
-    If (((Glob.Board.IsEngineChecked == 1) And (Search.Stack.PlyIsEngine[Ply] == 1)) Or ((Glob.Board.IsPlayerChecked == 1) And (Search.Stack.PlyIsEngine[Ply] == 0)))
+    If (Ret.CalcAttacked.IsChecked == 1)
     {
         Ret.IsDrawByStalemate.IsDraw = 0;
         Stop(this script);
@@ -9383,7 +9515,7 @@ Define IsDrawByStalemate(string Ply) (warp=true)
         Call GetCurrentMove(Ply);
         Call ApplyLight(Ply)(Ret.GetCurrentMove.Move);
         Call CalcAttacked((Ply + 1));
-        If (((Glob.Board.IsEngineChecked == 0) And (Search.Stack.PlyIsEngine[Ply] == 1)) Or ((Glob.Board.IsPlayerChecked == 0) And (Search.Stack.PlyIsEngine[Ply] == 0)))
+        If (Ret.CalcAttacked.IsChecked == 0)
         {
             Ret.IsDrawByStalemate.IsDraw = 0;
             Call RevertLight(Ply);
@@ -9976,127 +10108,6 @@ Define LogSearchInfo(string Depth)(string MultiPV)(string Eval<Nullable>)(string
         If (Emit == 1)
         {
             Call LogInfoLine(Depth)(Glob.Search.SelectiveDepth)(MultiPV)(LogSearchInfo.Eval)(LogSearchInfo.Bound)(Ret.GetPvUci.Text);
-        }
-    }
-}
-
-Define MoveScore(string SourcePieceParam)(string TargetPieceParam)(string SourceIdx)(string TargetIdx)(string Move)(string Ply) (warp=true)
-{
-    MoveScore.SourcePieceParam = (SourcePieceParam + 0);
-    MoveScore.TargetPieceParam = (TargetPieceParam + 0);
-    MoveScore.SourceIdx = (SourceIdx + 0);
-    MoveScore.TargetIdx = (TargetIdx + 0);
-    MoveScore.Move = (Move + 0);
-    MoveScore.Ply = (Ply + 0);
-    Call //("Move score bands, picked in this order: 9100000 hash move, 8000000 evasion, 7100000 good capture, 7000000 queen promotion, 6000000 / 5000000 killer moves, 4000000 counter move, 2100000 quiet move, 1000000 losing capture; each band + its own ordering terms");
-    Ret.MoveScore.Score = 0;
-    Call IsMovePicked(MoveScore.Ply)(MoveScore.Move)(Search.Stack.PickedPseudoLegalMovesCount[MoveScore.Ply]);
-    If (Ret.IsMovePicked.Picked == 1)
-    {
-        Ret.MoveScore.Score = Ret.IsMovePicked.Score;
-        Stop(this script);
-    }
-    If (Search.Stack.CheckedState[MoveScore.Ply] == 1)
-    {
-        If ((abs(MoveScore.SourcePieceParam) == GoK_EngineKing) Or (BoardAttackedEvasionTarget[MoveScore.TargetIdx] == 1))
-        {
-            Ret.MoveScore.Score = 8000000;
-            If (Not ((MoveScore.TargetPieceParam == 0)))
-            {
-                Ret.MoveScore.Score += (100000 + ((abs(MoveScore.TargetPieceParam) * 100) + (7 - abs(MoveScore.SourcePieceParam))));
-            }
-            Else
-            {
-                MoveScore.ContMoveScore = 0;
-                If (Glob.Config.IsScratch3 == 0)
-                {
-                    If (MoveScore.Ply > 1)
-                    {
-                        MoveScore.PrevMove<Nullable> = Search.Stack.AppliedMove<Nullable>[(MoveScore.Ply - 1)];
-                        If (Not (((MoveScore.PrevMove<Nullable> == 0) Or (MoveScore.PrevMove<Nullable> == Const.Null))))
-                        {
-                            MoveScore.ContinuationHistoryIdx = (((((abs(Search.Stack.SourcePieces[(MoveScore.Ply - 1)]) - 1) * 64) + floor((MoveScore.PrevMove<Nullable> % 100))) * 389) + (((abs(MoveScore.SourcePieceParam) - 1) * 64) + MoveScore.TargetIdx));
-                            MoveScore.ContMoveScore = (2 * HistoryContinuation[(Search.Stack.PlyContinuationBaseIdx[MoveScore.Ply] + MoveScore.ContinuationHistoryIdx)]);
-                        }
-                    }
-                }
-                MoveScore.HistoryIdx = (Search.Stack.PlyHistoryBaseIdx[MoveScore.Ply] + ((MoveScore.SourceIdx * 64) + MoveScore.TargetIdx));
-                If (Search.Stack.BoardAttackedCalculated[MoveScore.Ply] == 1)
-                {
-                    MoveScore.HistoryIdx = (MoveScore.HistoryIdx + (8400 * ((2 * (((MoveScore.SourceIdx < 65) And (Search.Stack.PersistedBoardAttackedSnapshot[(((MoveScore.Ply - 1) * Const.SnapshotPlyStride) + MoveScore.SourceIdx)] > 0)) And (MoveScore.SourceIdx > 0))) + (((MoveScore.TargetIdx < 65) And (Search.Stack.PersistedBoardAttackedSnapshot[(((MoveScore.Ply - 1) * Const.SnapshotPlyStride) + MoveScore.TargetIdx)] > 0)) And (MoveScore.TargetIdx > 0)))));
-                }
-                Ret.MoveScore.Score += ((2 * HistoryMoveScores[MoveScore.HistoryIdx]) + MoveScore.ContMoveScore);
-            }
-            Stop(this script);
-        }
-    }
-    If (Not ((MoveScore.Move == floor(MoveScore.Move))))
-    {
-        If (floor(((MoveScore.Move * 10) % 10)) == 1)
-        {
-            MoveScore.PromoTo = floor((MoveScore.Move % 100));
-            MoveScore.PromoVictim = Board[MoveScore.PromoTo];
-            If (MoveScore.PromoVictim == 0)
-            {
-                Ret.MoveScore.Score = 7000000;
-            }
-            Else
-            {
-                MoveScore.PieceIdx = abs(MoveScore.PromoVictim);
-                MoveScore.BaseIdx = ((((abs(MoveScore.SourcePieceParam) - 1) * 384) + (((MoveScore.PieceIdx - 1) * 64) + MoveScore.PromoTo)) + (2304 * (MoveScore.SourcePieceParam < 0)));
-                Ret.MoveScore.Score = ((7000000 + (100000 * MoveScore.PieceIdx)) + HistoryCaptureScores[MoveScore.BaseIdx]);
-            }
-            Stop(this script);
-        }
-    }
-    Else
-    {
-        MoveScore.IsEnPassant = (((((MoveScore.TargetPieceParam == 0) And (Not ((MoveScore.SourceIdx == 0)))) And ((abs(MoveScore.SourcePieceParam) + 0) == (GoK_EnginePawn + 0))) And (Not ((IdxToFile[MoveScore.SourceIdx] == IdxToFile[MoveScore.TargetIdx])))) + 0);
-        If ((Not ((MoveScore.TargetPieceParam == 0))) Or (MoveScore.IsEnPassant == 1))
-        {
-            MoveScore.TargetPiece = MoveScore.TargetPieceParam;
-            If (MoveScore.IsEnPassant == 1)
-            {
-                MoveScore.TargetPiece = (0 - MoveScore.SourcePieceParam);
-            }
-            MoveScore.VictimIdx = abs(MoveScore.TargetPiece);
-            MoveScore.BaseIdx = ((((abs(MoveScore.SourcePieceParam) - 1) * 384) + (((MoveScore.VictimIdx - 1) * 64) + MoveScore.TargetIdx)) + (2304 * (MoveScore.SourcePieceParam < 0)));
-            MoveScore.BaseScore = Const.CaptureGoodBaseScore;
-            If ((Not ((Search.Stack.PickCaptureStageDone[MoveScore.Ply] == 1))) And (Not ((Search.Stack.Quiescence[MoveScore.Ply] == 1))))
-            {
-                Call IsLosingCapture(MoveScore.Ply)(MoveScore.Move)(MoveScore.SourcePieceParam)(MoveScore.TargetPiece);
-                If (Ret.IsLosingCapture.IsLosing == 1)
-                {
-                    MoveScore.BaseScore = Const.CaptureBadBaseScore;
-                }
-            }
-            Ret.MoveScore.Score = ((MoveScore.BaseScore + CaptureVictimBonus[MoveScore.VictimIdx]) + floor((floor(((HistoryCaptureScores[MoveScore.BaseIdx] * 16287) / 10692)) / 8)));
-            Stop(this script);
-        }
-    }
-    Call GetStats(MoveScore.SourcePieceParam)(MoveScore.Move)(MoveScore.Ply);
-    MoveScore.MainHistoryTerm = (851 * floor(((Ret.GetStats.MainScore * 16334) / 7183)));
-    MoveScore.ContinuationHistoryTerm = floor(((((((1043 * (Ret.GetStats.Cont1Score + (Ret.GetStats.Cont1Score == -1))) + (951 * Ret.GetStats.Cont2Score)) + (561 * Ret.GetStats.Cont4Score)) + (293 * Ret.GetStats.Cont6Score)) * 16443) / 29952));
-    Ret.MoveScore.Score = (2100000 + floor(((MoveScore.MainHistoryTerm + MoveScore.ContinuationHistoryTerm) / 1024)));
-    Call //("Quiet check (the piece attacks the enemy king from its target square) with SEE >= -43: + 9994");
-    If ((((MoveScore.Move == floor(MoveScore.Move)) And (Not (((abs(MoveScore.SourcePieceParam) + 0) == (GoK_EngineKing + 0))))) And (Not ((MoveScore.SourcePieceParam == 0)))) And (MoveScore.SourceIdx > 0))
-    {
-        MoveScore.KingIdx = Glob.Board.EngineKingIdx;
-        If (Search.Stack.PlyIsEngine[MoveScore.Ply] == 1)
-        {
-            MoveScore.KingIdx = Glob.Board.PlayerKingIdx;
-        }
-        Call IsReachableForAttack(MoveScore.SourcePieceParam)(MoveScore.TargetIdx)(MoveScore.KingIdx);
-        If (Ret.IsReachableForAttack.IsReachable == 1)
-        {
-            MoveScore.SEEPly = (MoveScore.Ply + 2);
-            Call ApplyLight(MoveScore.SEEPly)(MoveScore.Move);
-            Call SEE(MoveScore.SEEPly)((1 == 1))(-43);
-            Call RevertLight(MoveScore.SEEPly);
-            If (Ret.SEE.IsOK == 1)
-            {
-                Ret.MoveScore.Score += 9994;
-            }
         }
     }
 }
@@ -11867,6 +11878,9 @@ Define ResetSearchInfo (warp=true)
     Search.MinNmpPly = 0;
     Search.Main.ClockCountdown = 0;
     Glob.Search.IterationBestMove = 0;
+    Glob.Search.SelectiveDepth = 0;
+    Glob.Info.LastPv1 = 0;
+    Glob.Info.LastPonder = 0;
     Glob.Info.Nodes = 0;
     Glob.Info.NodesQ = 0;
     Glob.Info.Moves = 0;
@@ -12072,8 +12086,8 @@ Define ResetSearchState (warp=true)
     {
         List.Add(Search.Stack.PersistedBoardAttackedSnapshot, 0);
     }
-    MoveScore.ThreatKeyHash<Nullable> = Const.Null;
-    MoveScore.ThreatKeySquareIdx = 0;
+    GetMoveScore.ThreatKeyHash<Nullable> = Const.Null;
+    GetMoveScore.ThreatKeySquareIdx = 0;
     Glob.Search.IsInRazoring = 0;
     Glob.Stats.NodeCount = 0;
     Glob.Stats.NodeCountQuiescence = 0;
@@ -13546,7 +13560,7 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                 {
                     List.ReplaceItem(Search.Stack.ScoreTypes, Search.Main.Ply, Const.TTType.Exact);
                     Call CalcAttacked((Search.Main.Ply + 1));
-                    If (((Glob.Board.IsEngineChecked == 1) And (Search.Stack.PlyIsEngine[Search.Main.Ply] == 1)) Or ((Glob.Board.IsPlayerChecked == 1) And (Search.Stack.PlyIsEngine[Search.Main.Ply] == 0)))
+                    If (Ret.CalcAttacked.IsChecked == 1)
                     {
                         List.ReplaceItem(Search.Stack.SearchEval<Nullable>, Search.Main.Ply, (-100000 + List.Length(BoardHistoryFiftyMoves)));
                     }
@@ -15277,6 +15291,7 @@ Define SearchWrapper.Prepare (warp=true)
         Glob.Clock.TimeInc = 0;
         Glob.Clock.CurrentTime<Nullable> = 0;
     }
+    Glob.SearchWrapper.OptimumThinkTime = 0;
     Glob.SearchWrapper.MaxThinkTime = Glob.SearchWrapper.ThinkTimeLimit;
     Glob.SearchWrapper.IsClockGame = 0;
     If ((Glob.Config.CustomMaxDepth == 0) And ((Glob.Clock.TimeInc > 0) Or (Glob.Clock.InitialTime > 0)))
@@ -15573,6 +15588,7 @@ Define SEE(string MovePly)(bool WithPinFilter)(string Threshold) (warp=true)
         If (SEE.IsDone == 0)
         {
             SEE.BestCount = 0;
+            SEE.BestScore = 0;
             SEE.SideSign = (3 - (2 * SEE.Side));
             SEE.KingOnly = 0;
             SEE.UsePinFilter = (((Not (((SEE.OnTargetPieceType + 0) == (GoK_EngineKing + 0)))) And WithPinFilter) + 0);
@@ -16208,6 +16224,7 @@ Define TTFindSlot(string NodeHash) (warp=true)
         Call //("Replacement value = depth - Const.TT.AgePlyPerSearch * searches since the entry was last stored or probed (age + 100 per search); evict the first entry without depth, else the one with the lowest value");
         TTFindSlot.SearchesNow = floor((Glob.TT.CurrentAge / 100));
         TTFindSlot.EvictionSlot = 0;
+        TTFindSlot.EvictionValue<Nullable> = Const.Null;
         TTFindSlot.EntryIdx = TTFindSlot.ClusterIdx;
         Repeat (4)
         {
