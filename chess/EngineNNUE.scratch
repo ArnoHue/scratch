@@ -4,7 +4,7 @@ WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
     Glob.Game.IsExecutionRunning = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4463 (30.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4466 (30.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -13278,19 +13278,12 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     If (Search.Main.Ply == 1)
     {
         Ret.Search.Main.Eval<Nullable> = Const.Null;
-        If ((Glob.Search.NPS<Nullable> > 0) And ((Glob.Info.Nodes + Glob.Info.NodesQ) > 0))
+        Search.Main.ClockStep = 1000;
+        If (Glob.Config.IsScratch3 == 1)
         {
-            Search.Main.ClockNPS = Glob.Search.NPS<Nullable>;
+            Search.Main.ClockStep = 50;
         }
-        Else
-        {
-            Search.Main.ClockNPS = 20000;
-            If (Glob.Config.IsScratch3 == 1)
-            {
-                Search.Main.ClockNPS = 1000;
-            }
-        }
-        Search.Main.ClockNext = ((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) + (Search.Main.ClockNPS / 10));
+        Search.Main.ClockNext = 0;
         Ret.Search.Main.Move = 0;
     }
     List.ReplaceItem(Search.Stack.HorizonAtPly, Search.Main.Ply, Search.Main.Horizon);
@@ -13299,11 +13292,7 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     If (Quiescence And (Not (((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) < Search.Main.ClockNext))))
     {
         Search.Main.ClockElapsed = ((Sensing.DaysSince2000() * 86400) - Glob.Search.ThinkTimeStart);
-        If ((Search.Main.ClockElapsed > 0) And ((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) > 0))
-        {
-            Search.Main.ClockNPS = (((Glob.Info.Nodes + Glob.Info.NodesQ) + (Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence)) / Search.Main.ClockElapsed);
-        }
-        Search.Main.ClockNext = ((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) + (Search.Main.ClockNPS / 10));
+        Search.Main.ClockNext = ((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) + Search.Main.ClockStep);
         If (Search.Main.ClockElapsed > Glob.Search.ThinkTimeLimit)
         {
             Glob.Search.IsTimeout = 1;
@@ -13604,11 +13593,7 @@ Define Search.MoveLoop(string Ply)(bool Quiescence)(string ExcludedMove) (warp=t
                 If (Not (((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) < Search.Main.ClockNext)))
                 {
                     Search.Main.ClockElapsed = ((Sensing.DaysSince2000() * 86400) - Glob.Search.ThinkTimeStart);
-                    If ((Search.Main.ClockElapsed > 0) And ((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) > 0))
-                    {
-                        Search.Main.ClockNPS = (((Glob.Info.Nodes + Glob.Info.NodesQ) + (Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence)) / Search.Main.ClockElapsed);
-                    }
-                    Search.Main.ClockNext = ((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) + (Search.Main.ClockNPS / 10));
+                    Search.Main.ClockNext = ((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) + Search.Main.ClockStep);
                     If (Search.Main.ClockElapsed > Glob.Search.ThinkTimeLimit)
                     {
                         Glob.Search.IsTimeout = 1;
@@ -15636,16 +15621,17 @@ Define SEE(string MovePly)(bool WithPinFilter)(string Threshold) (warp=true)
                     SEE.DiscoveredAttack.Origin += 1;
                 }
             }
-            SEE.ListIdx = ((SEE.TargetIdx - 1) * 40);
-            Repeat (KingCheckSquaresCount[SEE.TargetIdx])
+            SEE.ListBase = ((SEE.TargetIdx - 1) * 40);
+            SEE.ListIdx = (SEE.ListBase + KingCheckSquaresCount[SEE.TargetIdx]);
+            Repeat Until (Not ((SEE.ListIdx > SEE.ListBase)))
             {
-                SEE.ListIdx += 1;
                 SEE.SourceIdx = (KingCheckSquares[SEE.ListIdx] + 0);
+                SEE.ListIdx += -1;
                 SEE.SourcePiece = floor(Board[(SEE.SourceIdx + 0)]);
                 If ((SEE.SourcePiece * SEE.SideSign) > 0)
                 {
                     SEE.NewAttackerScore = (0 - abs(SEE.SourcePiece));
-                    If ((SEE.BestCount == 0) Or (Not ((SEE.NewAttackerScore < SEE.BestScore))))
+                    If ((SEE.BestCount == 0) Or (SEE.NewAttackerScore > SEE.BestScore))
                     {
                         If ((Not (((abs(SEE.SourcePiece) + 0) == (GoK_EnginePawn + 0)))) Or (Not (((IdxToFile[(SEE.SourceIdx + 0)] + 0) == (IdxToFile[SEE.TargetIdx] + 0)))))
                         {
@@ -15727,6 +15713,10 @@ Define SEE(string MovePly)(bool WithPinFilter)(string Threshold) (warp=true)
                                         SEE.BestScore = SEE.NewAttackerScore;
                                         SEE.BestSourceIdx = SEE.SourceIdx;
                                         SEE.BestCount = 1;
+                                        If ((abs(SEE.SourcePiece) == GoK_EnginePawn) Or (SEE.KingOnly == 1))
+                                        {
+                                            SEE.ListIdx = SEE.ListBase;
+                                        }
                                     }
                                 }
                             }
