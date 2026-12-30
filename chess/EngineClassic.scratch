@@ -4,7 +4,7 @@ WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
     Glob.Game.IsExecutionRunning = 0;
-    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4466 (30.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess Classic Version 6.9248.4467 (30.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -1085,8 +1085,8 @@ Define //(string Comment) (warp=true)
 
 Define AddAttackWalk(string SourceIdx)(string Start)(string End)(bool SlidingStraight) (warp=true)
 {
-    Call //("Marks the source piece as attacker of RayTgt[Start .. End - 1], ray by ray (RayNext = end of the ray); a pinned piece walks only rays along its pin line; a slider other than the queen x-rays through a queen of either color, a rook also through a rook of its own color");
-    Call //("BoardAttacked* index = square for own attackers, square + 64 (SqOfs) for the opponent's; the first attack on a square puts it on the dirty list; BoardAttackedPiece = the cheapest direct attacker (lowest piece code), else the first x-ray attacker");
+    Call //("Add attacks of source piece ray by ray, including x-rays and pins");
+    Call //("Attack table update, track cheapest attacker");
     AddAttackWalk.SourceIdx = (SourceIdx + 0);
     AddAttackWalk.SourcePiece = (Glob.GenerateMoves.SourcePiece + 0);
     AddAttackWalk.PinDir = (Glob.GenerateMoves.PinDir + 0);
@@ -1237,7 +1237,7 @@ Define AddBoardToHistory(string WasEngineMove) (warp=true)
     Call SetInitialEP(1);
     Call IsEnPassantLegal;
     List.Add(BoardHistoryHash, (Glob.Board.CurrentHash + (Ret.IsEnPassantLegal.IsLegal / 2)));
-    Call //("A side that castled, moved its king or moved both rooks can no longer castle: all four of its flags are set");
+    Call //("Castled, king moved or both rooks moved => castling no longer possible");
     If (((Glob.Board.HasEngineCastled == 1) Or (Glob.Board.HasEngineKingMoved == 1)) Or ((Glob.Board.HasEngineRookKSMoved == 1) And (Glob.Board.HasEngineRookQSMoved == 1)))
     {
         Glob.Board.HasEngineKingMoved = 1;
@@ -1257,7 +1257,7 @@ Define AddBoardToHistory(string WasEngineMove) (warp=true)
 
 Define AddLookupMove(string SourceIdx)(string Ply)(bool CalcAttackState)(bool CapturesOnly)(bool LookupMoveTypeKing)(bool QuietsOnly)(bool QuietChecks) (warp=true)
 {
-    Call //("Knight and king moves: walks the lookup group of the source square (see InitMoveLk); TgtWanted = the target passes the capture / quiet filter; the king never steps next to the enemy king");
+    Call //("Knight and king moves (generated via lookup tables)");
     AddLookupMove.SourceIdx = (SourceIdx + 0);
     AddLookupMove.GroupIdx = ((AddLookupMove.SourceIdx - 1) * Const.LookupGroup.PerSquare);
     If LookupMoveTypeKing
@@ -1327,7 +1327,7 @@ Define AddLookupMove(string SourceIdx)(string Ply)(bool CalcAttackState)(bool Ca
 
 Define AddMoveImpl(string SourceIdx)(string TargetIdx)(string Ply)(bool CapturesOnly) (warp=true)
 {
-    Call //("Adds a move with its order score; in check a non-king move must land on an evasion square (PrepareEvasionMask) unless it is the en passant capture; a pawn reaching rank 1 or 8 adds its promotions (captures only: the queen promotion)");
+    Call //("Add move with order score. When in check, only evasions. Pawn on last rank => promotions");
     AddMoveImpl.MovingPiece = Board[(SourceIdx + 0)];
     If ((Search.Stack.CheckedState[Ply] + 0) == 1)
     {
@@ -1386,7 +1386,7 @@ Define AddMoveToList(string Move)(string Ply)(string MoveScore) (warp=true)
 
 Define AddPotentialQuiescenceMove(string SourceIdx)(string TargetIdx)(string Piece)(string Ply)(bool QuietChecks) (warp=true)
 {
-    Call //("Quiet target in quiescence search: added when the side is in check (evasion), when a pawn promotes, or with quiet checks when the move gives a discovered or direct check");
+    Call //("Quiet move in quiescence search => only check evasions, promotions and checks");
     If (Search.Stack.CheckedState[Ply] == 1)
     {
         Call AddMoveImpl(SourceIdx)(TargetIdx)(Ply)((1 == 1));
@@ -1451,7 +1451,7 @@ Define AddPotentialQuiescenceMove(string SourceIdx)(string TargetIdx)(string Pie
 
 Define AddSliderRays(string SourceIdx)(string Ply)(bool CapturesOnly)(bool SlidingStraight)(bool QuietsOnly)(bool QuietChecks) (warp=true)
 {
-    Call //("Rook, bishop and queen moves: walks the 4 rays of the source square; an occupied target jumps to the next ray (RayNext)");
+    Call //("Rook, bishop and queen moves (generated via ray tables)");
     AddSliderRays.SourcePiece = (Board[(SourceIdx + 0)] + 0);
     AddSliderRays.TryQuietTargets = 0;
     If (QuietChecks Or ((Search.Stack.CheckedState[Ply] + 0) == 1))
@@ -1504,7 +1504,7 @@ Define AddSliderRays(string SourceIdx)(string Ply)(bool CapturesOnly)(bool Slidi
 
 Define AddSpecialMove(string Move)(string Ply) (warp=true)
 {
-    Call //("Promotion (move + .1 queen, .2 rook, .3 bishop, .4 knight) or castling (move = a GoK_*Castling code, the king goes from square 5 / 61 onto the rook square): adds it with its order score");
+    Call //("Promotions and castling moves");
     List.Add(CalcMovesMoveList, Move);
     List.ReplaceItem(CalcMovesStamp, (Operator.Round((Move * 10)) + 1), Glob.GenerateMoves.ListStamp);
     AddSpecialMove.SourceIdx = floor((Move / 100));
@@ -1593,7 +1593,7 @@ Define AdjustEval(string Ply)(string RawEval<Nullable>) (warp=true)
     }
     Else
     {
-        Call //("Static score in this ply's sign: score * (195 - fifty-move counter) / 211, truncated toward zero; beyond +-4000 a known-win offset of +-5000 stays whole and no correction applies");
+        Call //("Scale static eval down as rule of 50 moves approaches");
         AdjustEval.KnownWinOffset = 0;
         If (RawEval<Nullable> > 4000)
         {
@@ -1619,7 +1619,7 @@ Define AdjustEval(string Ply)(string RawEval<Nullable>) (warp=true)
             Stop(this script);
         }
         Call GetCorrectionHistoryIndices(Ply);
-        Call //("Correction histories: weighted sum of the entries whose check key floor(key / 100000) % 1073741824 matches, added as sum / 2048 * 23 / 40 truncated toward zero");
+        Call //("Apply correction histories to static eval");
         AdjustEval.CorrSum = 0;
         If ((CorrectionHistoryKey[Ret.GetCorrectionHistoryIndices.CorrIdx] + 0) == (Ret.GetCorrectionHistoryIndices.PawnKey + 0))
         {
@@ -1653,7 +1653,7 @@ Define AdjustEval(string Ply)(string RawEval<Nullable>) (warp=true)
 
 Define ApplyLight(string Ply)(string Move) (warp=true)
 {
-    Call //("Board, king squares and hash only (no piece counts, castling or en passant state), for move ordering and check tests; undone by RevertLight");
+    Call //("Light move application for move ordering and check detection: board, king squares and hash only");
     List.ReplaceItem(Search.Stack.PreviousBoardHash, Ply, Glob.Board.CurrentHash);
     ApplyLight.Move = Move;
     List.ReplaceItem(Search.Stack.AppliedMove<Nullable>, Ply, ApplyLight.Move);
@@ -1768,7 +1768,7 @@ Define ApplyLight(string Ply)(string Move) (warp=true)
 
 Define ApplyMove(num Ply) (warp=true)
 {
-    Call //("Castling state: flag k = CastlingStatePow2[k]; k = 1-4: own side castled, king moved, kingside rook moved, queenside rook moved; k = 5-8: the same for the opponent; side flags >= 3 (castled, king moved or both rooks moved): all four set");
+    Call //("Castling state flags for both sides");
     ApplyMove.Ply = (Ply + 0);
     If (ApplyMove.Ply == 1)
     {
@@ -1792,7 +1792,7 @@ Define ApplyMove(num Ply) (warp=true)
     ApplyMove.SourceIdx = floor((ApplyMove.Move / 100));
     If (ApplyMove.SourceIdx > 0)
     {
-        Call //("Continuation key = ((piece type - 1) * 64 + target square) * 389 (castling: king, move code 65-68 as target; 389 = 5 * 64 + 68 + 1); move hash key = piece type * 10000 + from * 100 + to, + 60000 for own pieces, to = 0 for a captured piece");
+        Call //("Continuation key and move hash key");
         ApplyMove.TargetIdx = (floor(ApplyMove.Move) - (100 * ApplyMove.SourceIdx));
         ApplyMove.SourcePiece = (Board[(ApplyMove.SourceIdx + 0)] + 0);
         ApplyMove.SourcePieceType = abs(ApplyMove.SourcePiece);
@@ -2160,7 +2160,7 @@ Define ApplyMove(num Ply) (warp=true)
 
 Define Base32ToDec(string Text)(string Offset)(string Factor)(string ListName) (warp=true)
 {
-    Call //("Packed number text into the list named ListName: two base-32 digits per value, value = digit1 * 32 + digit2 + Offset; 4 values per word with the factors 1, Factor, Factor ^ 2, Factor ^ 3 (list positions start at 1, hence - 33)");
+    Call //("Unpack number text into list, 4 values packed per list item");
     List.DeleteAll(TemporaryStringList1);
     Base32ToDec.DigitIdx = 1;
     Repeat (32)
@@ -2183,7 +2183,7 @@ Define Base32ToDec(string Text)(string Offset)(string Factor)(string ListName) (
 
 Define CalcAttacked(string CheckingPly) (warp=true)
 {
-    Call //("Check test: PlyIsEngine[CheckingPly] = 1: own pieces attack the opponent's king (IsPlayerChecked), else the reverse (IsEngineChecked); scans knight and pawn squares, then straight and diagonal lines from the king");
+    Call //("Check detection: does the side to move attack the other king");
     Ret.CalcAttacked.IsChecked = 0;
     CalcAttacked.IsEngine = Search.Stack.PlyIsEngine[CheckingPly];
     CalcAttacked.AttackerSign = (1 - (2 * (CalcAttacked.IsEngine == 0)));
@@ -2353,7 +2353,7 @@ Define CalcBoardAttackedOnDemand(string Ply)(bool Quiescence)(bool ForceOnCheck)
 
 Define CalcBoardStats (warp=true)
 {
-    Call //("Recomputes king squares, pawns per file (PawnCount: own at 1-8, opponent at 9-16), piece counts, hash keys and the castling state of plies 1 and 2 from the board");
+    Call //("Recalculate king squares, pawn counts, piece counts, hash keys and castling state from board");
     Glob.Board.EngineKingIdx = 0;
     Glob.Board.PlayerKingIdx = 0;
     Glob.Board.CurrentHash = 0;
@@ -2488,7 +2488,7 @@ Define CalcBoardStats (warp=true)
 
 Define CalcEvalAttacks(string Side) (warp=true)
 {
-    Call //("Attack tables, mobility and check state of one side (Side 1 = own); first clears the entries its previous call dirtied");
+    Call //("Create attack tables, mobility and check state for one side");
     If (Side == 1)
     {
         CalcEvalAttacks.Sign = 1;
@@ -2548,9 +2548,9 @@ Define CalcEvalAttacks(string Side) (warp=true)
     CalcEvalAttacks.XRaySeen = 0;
     CalcEvalAttacks.MaskSeen = 0;
     CalcEvalAttacks.IsTheirKingAttacked = 0;
-    Call //("King ring: the 3 x 3 squares around the enemy king, its centre moved off the board edge");
+    Call //("King ring");
     CalcEvalAttacks.RingBase = ((CalcEvalAttacks.TheirKingSquareIdx - 1) * 64);
-    Call //("Mobility area: stamp the squares that do not count (pieces of either side between the own king and an enemy slider, squares attacked by enemy pawns, own pawns blocked or on the first three ranks)");
+    Call //("Mobility area");
     CalcEvalAttacks.Stamp = (CalcEvalAttacks.Stamp + 1);
     CalcEvalAttacks.RingAttackers = 0;
     CalcEvalAttacks.RingAttacksWeight = 0;
@@ -2642,7 +2642,7 @@ Define CalcEvalAttacks(string Side) (warp=true)
         }
         CalcEvalAttacks.ListIdx = (CalcEvalAttacks.ListIdx + 1);
     }
-    Call //("Per target square: attacker count, least valuable attacker, x-rays (bishops through queens, rooks through queens and own rooks), types in decimal digits (pawn 1, knight 10, bishop 100, rook 1000, queen 10000); piece codes knight 391, bishop 413, rook 638, queen 1269, king 50000");
+    Call //("Attack table layout");
     CalcEvalAttacks.ListIdx = 1;
     Repeat (List.Length(EvalPiecesIdx.NonPawns))
     {
@@ -2947,7 +2947,7 @@ Define CastlingSquares(string CastleMove) (warp=true)
 
 Define ClearBoardAttacked(num Ply) (warp=true)
 {
-    Call //("Clears only the squares on the side's dirty lists; x-ray counts and attacker-type masks only when AddAttackWalk set the side's dirty flag, else they are 0 there already");
+    Call //("Clear dirty squares only");
     If (Search.Stack.PlyIsEngine[Ply] == 1)
     {
         ClearBoardAttacked.ClearXRay = (AttackTables.XRayDirtyEngine + 0);
@@ -3020,7 +3020,7 @@ Define ClearMoveList(num Ply) (warp=true)
 
 Define ClearTT (warp=true)
 {
-    Call //("Entry count: Scratch 3 = list limit 200000 / 5 cells, never resized; TurboWarp = 262144, a power of two so ResizeTT can double it, and the smallest one whose split bit, hash bit log2(clusters), lies inside the stored key (hash bits 16-45)");
+    Call //("TT size: fixed on Scratch 3 (list limit), power of two on TurboWarp so it can grow");
     If (Glob.Config.IsScratch3 == 1)
     {
         Call ClearTTImpl((200000 / Const.TTNodeEntrySize));
@@ -3060,7 +3060,7 @@ Define CountStoppedPawns (warp=true)
     EvalPawnStructure.EngineStopped = 0;
     EvalPawnStructure.PlayerStopped = 0;
     EvalPawnStructure.BlockedCount = 0;
-    Call //("Stopped pawns per side: the stop square holds an enemy pawn or is attacked by one");
+    Call //("Stopped pawns");
     EvalPawnStructure.PawnListIdx = 1;
     Repeat (List.Length(EvalPiecesIdx.Pawns))
     {
@@ -3099,7 +3099,7 @@ Define CountStoppedPawns (warp=true)
 
 Define CreateCurrentBoardHash (warp=true)
 {
-    Call //("Position hash and its partial hashes (non-pawn pieces per side, rooks and queens) summed over the board");
+    Call //("Calculate position hash and partial hashes from board");
     Glob.Board.CurrentHash = 0;
     Glob.Board.NonPawnHashEngine = 0;
     Glob.Board.NonPawnHashPlayer = 0;
@@ -3312,7 +3312,7 @@ Define EvalBoard (warp=true)
     }
     EvalBoard.EngineKnightCount = ((Glob.Board.EngineRookBishopKnightCount - Glob.Board.EngineBishopCount) - Glob.Board.EngineRookCount);
     EvalBoard.PlayerKnightCount = ((Glob.Board.PlayerRookBishopKnightCount - Glob.Board.PlayerBishopCount) - Glob.Board.PlayerRookCount);
-    Call //("Material: the piece codes are the middlegame values (knight and bishop rounded up by 0.5); these terms add the endgame difference and take the rounding back in the middlegame");
+    Call //("Material");
     Glob.Eval.TaperedEg += (41 * Glob.Board.EnginePawnCount);
     Glob.Eval.TaperedEg += (-41 * Glob.Board.PlayerPawnCount);
     Glob.Eval.TaperedMg += floor((-0.5 * EvalBoard.EngineKnightCount));
@@ -3348,9 +3348,9 @@ Define EvalBoard (warp=true)
 
 Define EvalEndgame(string Ply) (warp=true)
 {
-    Call //("Known endgames, each side tried in turn as the strong side; scores in full piece-value units (queen 2538, rook 1276, bishop 825, knight 781, endgame pawn 208), halved into engine units at the end");
-    Call //("Lone king against >= a rook of non-pawn material (> 1275; two bare knights stay a draw): known win + 10000 only with a queen, a rook, bishop + knight or bishops on both colors; capped at 31507 = 32000 - 2 * 246 - 1 (mate score - 2 * maximum ply - 1); 0 if the lone king is stalemated");
-    Call //("Bishop + knight: drive the lone king to a corner of the bishop color: 13520 (known win 10000 + 3520) + 420 * |9 - rank - file|, file mirrored for a light-squared bishop");
+    Call //("Known endgames, each side tried as the strong side");
+    Call //("Lone king against rook or more => known win, unless stalemate");
+    Call //("Bishop + knight: drive lone king to corner of bishop color");
     Ret.EvalEndgame.Eval<Nullable> = Const.Null;
     EvalEndgame.StrongSide = 1;
     Repeat (2)
@@ -3523,7 +3523,7 @@ Define EvalEndgame(string Ply) (warp=true)
 
 Define EvalEndgame.BishopSees(string SourceIdx)(string BishopIdx) (warp=true)
 {
-    Call //("Does the bishop on BishopIdx attack SrcIdx: same diagonal and every square between empty");
+    Call //("Bishop attacks square?");
     Ret.EvalEndgame.BishopSees.IsSeen = 0;
     EvalEndgame.BishopSees.FileDelta = (IdxToFile[BishopIdx] - IdxToFile[SourceIdx]);
     EvalEndgame.BishopSees.RankDelta = (IdxToRank[BishopIdx] - IdxToRank[SourceIdx]);
@@ -3546,7 +3546,7 @@ Define EvalEndgame.BishopSees(string SourceIdx)(string BishopIdx) (warp=true)
 
 Define EvalEndgame.KBPKB(string StrongSide) (warp=true)
 {
-    Call //("KBP vs KB: scale factor 0 (draw) when the defending king blocks the pawn for good or the bishops are on opposite colors; Null = no rule");
+    Call //("KBP vs KB: king blocks pawn or opposite-coloured bishops => draw");
     Ret.EvalEndgame.KBPKB.Factor<Nullable> = Const.Null;
     Call EvalEndgame.Locate(StrongSide);
     Call EvalEndgame.KingBlocksBishopPawn;
@@ -3567,7 +3567,7 @@ Define EvalEndgame.KBPKB(string StrongSide) (warp=true)
 
 Define EvalEndgame.KBPKN(string StrongSide) (warp=true)
 {
-    Call //("KBP vs KN: scale factor 0 (draw) when the defending king blocks the pawn for good; Null = no rule");
+    Call //("KBP vs KN: king blocks pawn => draw");
     Ret.EvalEndgame.KBPKN.Factor<Nullable> = Const.Null;
     Call EvalEndgame.Locate(StrongSide);
     Call EvalEndgame.KingBlocksBishopPawn;
@@ -3579,7 +3579,7 @@ Define EvalEndgame.KBPKN(string StrongSide) (warp=true)
 
 Define EvalEndgame.KBPPKB(string StrongSide) (warp=true)
 {
-    Call //("KBPP vs KB, opposite-coloured bishops: scale factor 0 (draw) when the defending king holds a blockade square (Block1 in front of the leading pawn, Block2 beside it on the other pawn's file) on the color the attacking bishop cannot reach");
+    Call //("KBPP vs KB, opposite-coloured bishops: king holds blockade square => draw");
     Ret.EvalEndgame.KBPPKB.Factor<Nullable> = Const.Null;
     Call EvalEndgame.Locate(StrongSide);
     EvalEndgame.KBPPKB.StrongBishopIdx = Ret.EvalEndgame.Locate.StrongBishopIdx;
@@ -3643,7 +3643,7 @@ Define EvalEndgame.KBPPKB(string StrongSide) (warp=true)
 
 Define EvalEndgame.KBPsK(string StrongSide) (warp=true)
 {
-    Call //("KB + pawns vs K (+ pawns): scale factor 0 (draw) for rook pawns with the wrong-coloured bishop and the defending king at the queening square, or, all pawns on the B or G file, the weak pawn on the strong side's 7th rank blocked by a strong pawn and the defending king close; Null = no rule");
+    Call //("KB + pawns vs K: rook pawns with wrong-coloured bishop => draw");
     Ret.EvalEndgame.KBPsK.Factor<Nullable> = Const.Null;
     Call EvalEndgame.Locate(StrongSide);
     EvalEndgame.KBPsK.StrongKingIdx = Ret.EvalEndgame.Locate.StrongKingIdx;
@@ -3710,7 +3710,7 @@ Define EvalEndgame.KBPsK(string StrongSide) (warp=true)
 
 Define EvalEndgame.KingBlocksBishopPawn (warp=true)
 {
-    Call //("Defending king on the pawn's file in front of it, on the other color than the bishop or not beyond the 6th rank: it cannot be driven away");
+    Call //("Defending king in front of pawn cannot be driven away");
     EvalEndgame.KingBlocksBishopPawn.WeakKingIdx = Ret.EvalEndgame.Locate.WeakKingIdx;
     EvalEndgame.KingBlocksBishopPawn.PawnIdx = Ret.EvalEndgame.Locate.StrongPawnIdx;
     EvalEndgame.KingBlocksBishopPawn.BishopIdx = Ret.EvalEndgame.Locate.StrongBishopIdx;
@@ -3730,7 +3730,7 @@ Define EvalEndgame.KingBlocksBishopPawn (warp=true)
 
 Define EvalEndgame.KNNKP(string StrongSide) (warp=true)
 {
-    Call //("KNN vs KP: winning chances only with the defending king at the edge and the pawn far back: pawn 208 + 2 * push to edge - 10 * pawn rank seen from the weak side");
+    Call //("KNN vs KP: winning chances only with defending king at the edge");
     Call EvalEndgame.Locate(StrongSide);
     Call EvalEndgame.PushToEdge(Ret.EvalEndgame.Locate.WeakKingIdx);
     EvalEndgame.KNNKP.PawnRelativeRank = (Ret.EvalEndgame.Locate.RelativeRankBase + (Ret.EvalEndgame.Locate.RelativeRankSign * IdxToRank[Ret.EvalEndgame.Locate.WeakPawnIdx]));
@@ -3740,7 +3740,7 @@ Define EvalEndgame.KNNKP(string StrongSide) (warp=true)
 
 Define EvalEndgame.KPK(string Ply)(string StrongSide) (warp=true)
 {
-    Call //("KP vs K: exact result from the KPK bitbase (strong side as White, files mirrored to a - d, one bit per position); win = known win 10000 + pawn 208 + pawn rank, else 0");
+    Call //("KP vs K: exact result from KPK bitbase");
     Call EvalEndgame.Locate(StrongSide);
     Call EvalEndgame.StrongToMove(Ply)(StrongSide);
     Ret.EvalEndgame.KPK.PawnFile = (IdxToFile[Ret.EvalEndgame.Locate.StrongPawnIdx] - 1);
@@ -3768,7 +3768,7 @@ Define EvalEndgame.KPK(string Ply)(string StrongSide) (warp=true)
 
 Define EvalEndgame.KPsK(string StrongSide) (warp=true)
 {
-    Call //("K + rook pawns vs K: scale factor 0 (draw) when all pawns are on the a and h files and in front of the defending king (its file or a neighbouring one); Null = no rule");
+    Call //("K + rook pawns vs K: defending king in front of pawns => draw");
     Ret.EvalEndgame.KPsK.Factor<Nullable> = Const.Null;
     Call EvalEndgame.Locate(StrongSide);
     Call EvalEndgame.PawnScan(StrongSide)(Ret.EvalEndgame.Locate.WeakKingIdx)(0);
@@ -3782,7 +3782,7 @@ Define EvalEndgame.KPsK(string StrongSide) (warp=true)
 
 Define EvalEndgame.KQKP(string StrongSide) (warp=true)
 {
-    Call //("KQ vs KP: king proximity 140 - 20 * king distance; + queen - pawn (2682 - 208 = 2474) unless the pawn is on its 7th rank on the a, c, f or h file next to its king (drawish)");
+    Call //("KQ vs KP: win, unless pawn on 7th rank next to its king (drawish)");
     Call EvalEndgame.Locate(StrongSide);
     EvalEndgame.KQKP.KingDistance = ChebyshevDistance[((Ret.EvalEndgame.Locate.StrongKingIdx * 100) + Ret.EvalEndgame.Locate.WeakKingIdx)];
     Ret.EvalEndgame.KQKP.Eval = (140 - (20 * EvalEndgame.KQKP.KingDistance));
@@ -3805,7 +3805,7 @@ Define EvalEndgame.KQKP(string StrongSide) (warp=true)
 
 Define EvalEndgame.KQKR(string StrongSide) (warp=true)
 {
-    Call //("KQ vs KR: queen - rook (2682 - 1380 = 1302) + push to edge + king proximity 140 - 20 * king distance");
+    Call //("KQ vs KR: push king to the edge, bring kings together");
     Call EvalEndgame.Locate(StrongSide);
     Call EvalEndgame.PushToEdge(Ret.EvalEndgame.Locate.WeakKingIdx);
     EvalEndgame.KQKR.KingDistance = ChebyshevDistance[((Ret.EvalEndgame.Locate.StrongKingIdx * 100) + Ret.EvalEndgame.Locate.WeakKingIdx)];
@@ -3814,7 +3814,7 @@ Define EvalEndgame.KQKR(string StrongSide) (warp=true)
 
 Define EvalEndgame.KQKRPs(string StrongSide) (warp=true)
 {
-    Call //("KQ vs KR + pawns: scale factor 0 (draw) for the fortress: king on its first two ranks, rook on its 3rd rank protected by a pawn next to the king, attacking king not past the defender's 4th rank; Null = no rule");
+    Call //("KQ vs KR + pawns: draw detection");
     Ret.EvalEndgame.KQKRPs.Factor<Nullable> = Const.Null;
     Call EvalEndgame.Locate(StrongSide);
     EvalEndgame.KQKRPs.WeakKingIdx = Ret.EvalEndgame.Locate.WeakKingIdx;
@@ -3831,7 +3831,7 @@ Define EvalEndgame.KQKRPs(string StrongSide) (warp=true)
 
 Define EvalEndgame.KRKB(string StrongSide) (warp=true)
 {
-    Call //("KR vs KB: drawish; only the push to edge of the defending king");
+    Call //("KR vs KB: drawish");
     Call EvalEndgame.Locate(StrongSide);
     Call EvalEndgame.PushToEdge(Ret.EvalEndgame.Locate.WeakKingIdx);
     Ret.EvalEndgame.KRKB.Eval = Ret.EvalEndgame.PushToEdge.Eval;
@@ -3839,7 +3839,7 @@ Define EvalEndgame.KRKB(string StrongSide) (warp=true)
 
 Define EvalEndgame.KRKN(string StrongSide) (warp=true)
 {
-    Call //("KR vs KN: push to edge + 20 * (distance between defending king and knight - 1): separate the knight from its king");
+    Call //("KR vs KN: separate knight from its king");
     Call EvalEndgame.Locate(StrongSide);
     Call EvalEndgame.PushToEdge(Ret.EvalEndgame.Locate.WeakKingIdx);
     EvalEndgame.KRKN.KingKnightDistance = ChebyshevDistance[((Ret.EvalEndgame.Locate.WeakKingIdx * 100) + Ret.EvalEndgame.Locate.WeakKnightIdx)];
@@ -3848,7 +3848,7 @@ Define EvalEndgame.KRKN(string StrongSide) (warp=true)
 
 Define EvalEndgame.KRKP(string Ply)(string StrongSide) (warp=true)
 {
-    Call //("KR vs KP: win (rook 1380 - king distance to the pawn) if the attacking king is in front of the pawn or the defending king is too far; drawish if the pawn is far advanced and supported; else 200 - 8 * king race to the square in front of the pawn");
+    Call //("KR vs KP: win if attacking king in front of pawn or defending king too far");
     Call EvalEndgame.Locate(StrongSide);
     Call EvalEndgame.StrongToMove(Ply)(StrongSide);
     EvalEndgame.KRKP.IsStrongToMove = Ret.EvalEndgame.StrongToMove.IsStrongToMove;
@@ -3906,7 +3906,7 @@ Define EvalEndgame.KRKP(string Ply)(string StrongSide) (warp=true)
 
 Define EvalEndgame.KRPKB(string StrongSide) (warp=true)
 {
-    Call //("KRP vs KB, rook pawn: fortress chances when the bishop holds the pawn's path and the defending king is near the corner: scale factor 24 or 48 on the 5th rank, 8 on the 6th; Null = no rule");
+    Call //("KRP vs KB, rook pawn: draw chances");
     Ret.EvalEndgame.KRPKB.Factor<Nullable> = Const.Null;
     Call EvalEndgame.Locate(StrongSide);
     EvalEndgame.KRPKB.PawnIdx = Ret.EvalEndgame.Locate.StrongPawnIdx;
@@ -3941,7 +3941,7 @@ Define EvalEndgame.KRPKB(string StrongSide) (warp=true)
 
 Define EvalEndgame.KRPKR(string Ply)(string StrongSide) (warp=true)
 {
-    Call //("KRP vs KR, pawn mirrored to files a - d: scale factor 0 (draw) for the Philidor third-rank defence, checks from behind, the defending king on the queening square or blocking the pawn; up to 128 when the attacking king and rook support the pawn (Lucena); 64 = normal; Null = no rule");
+    Call //("KRP vs KR: draw detection, win when king and rook support the pawn");
     Ret.EvalEndgame.KRPKR.Factor<Nullable> = Const.Null;
     Call EvalEndgame.Locate(StrongSide);
     Call EvalEndgame.StrongToMove(Ply)(StrongSide);
@@ -4086,7 +4086,7 @@ Define EvalEndgame.KRPKR(string Ply)(string StrongSide) (warp=true)
 
 Define EvalEndgame.KRPPKRP(string StrongSide) (warp=true)
 {
-    Call //("KRPP vs KRP, no passed pawn: scale factor 7 * rank of the leading pawn when the defending king stands in front of both pawns; Null = no rule");
+    Call //("KRPP vs KRP, no passed pawn: defending king in front of both pawns => drawish");
     Ret.EvalEndgame.KRPPKRP.Factor<Nullable> = Const.Null;
     Call EvalEndgame.Locate(StrongSide);
     EvalEndgame.KRPPKRP.RankBase = Ret.EvalEndgame.Locate.RelativeRankBase;
@@ -4133,7 +4133,7 @@ Define EvalEndgame.KRPPKRP(string StrongSide) (warp=true)
 
 Define EvalEndgame.Locate(string StrongSide) (warp=true)
 {
-    Call //("Piece squares for the endgame rules, the strong side read as own (Board * StrongSide); relative rank = base + sign * rank (0 = the strong side's first rank), pawn push = the strong side's direction; 0 = no such piece");
+    Call //("Piece squares for endgame rules, seen from the strong side");
     Ret.EvalEndgame.Locate.StrongPawnIdx = 0;
     Ret.EvalEndgame.Locate.SecondStrongPawnIdx = 0;
     Ret.EvalEndgame.Locate.StrongBishopIdx = 0;
@@ -4229,7 +4229,7 @@ Define EvalEndgame.Locate(string StrongSide) (warp=true)
 
 Define EvalEndgame.Material(string StrongSide) (warp=true)
 {
-    Call //("Piece counts of the strong and the weak side and the exact piece sets the endgame rules test (pieces = everything but king and pawns)");
+    Call //("Piece counts and piece sets for endgame rules");
     If (StrongSide == 1)
     {
         Ret.EvalEndgame.Material.StrongQueenCount = Glob.Board.EngineQueenCount;
@@ -4309,7 +4309,7 @@ Define EvalEndgame.Material(string StrongSide) (warp=true)
 
 Define EvalEndgame.PawnScan(string StrongSide)(string WeakKingIdx)(string WeakRookIdx) (warp=true)
 {
-    Call //("Pawn facts for the K + pawns rules, ranks relative to the strong side: counts by file, strong pawns in front of the defending king, the weak side's most advanced pawn (seen from the strong side), the KQ vs KR + pawns fortress pawn");
+    Call //("Pawn facts for K + pawns endgame rules");
     Ret.EvalEndgame.PawnScan.StrongPawnCount = 0;
     Ret.EvalEndgame.PawnScan.StrongPawnOnFileACount = 0;
     Ret.EvalEndgame.PawnScan.StrongPawnOnFileHCount = 0;
@@ -4399,7 +4399,7 @@ Define EvalEndgame.PawnScan(string StrongSide)(string WeakKingIdx)(string WeakRo
 
 Define EvalEndgame.PushToEdge(string SquareIdx) (warp=true)
 {
-    Call //("Bonus for a defending king near the edge: 90 - 7 * d * d / 2 for its file and its rank distance d to the nearest edge (each term rounded down)");
+    Call //("Bonus for defending king near the edge");
     EvalEndgame.PushToEdge.FileEdgeDistance = (IdxToFile[SquareIdx] - 1);
     If (EvalEndgame.PushToEdge.FileEdgeDistance > 3)
     {
@@ -4417,7 +4417,7 @@ Define EvalEndgame.PushToEdge(string SquareIdx) (warp=true)
 
 Define EvalEndgame.Scale(string Ply)(string StrongSide) (warp=true)
 {
-    Call //("Endgame scale factor of the strong side: 0 = draw .. 64 = normal (up to 128); Null = no rule; -1 = the material is one of these endgames with the other side as the strong side (no scaling)");
+    Call //("Endgame scale factor of the strong side");
     Ret.EvalEndgame.Scale.Factor<Nullable> = Const.Null;
     Call EvalEndgame.Material((0 - StrongSide));
     EvalEndgame.Scale.IsWeakSideExactEndgame = 0;
@@ -4509,7 +4509,7 @@ Define EvalEndgame.Scale(string Ply)(string StrongSide) (warp=true)
             Stop(this script);
         }
     }
-    Call //("KP vs KP: scale factor 0 when the KPK bitbase (weak pawn removed) says draw, unless the pawn is a non-rook pawn on its 5th rank or beyond");
+    Call //("KP vs KP: draw according to KPK bitbase");
     If ((Ret.EvalEndgame.Material.StrongPiecesAreNone == 1) And (Ret.EvalEndgame.Material.WeakPiecesAreNone == 1))
     {
         If ((EvalEndgame.Scale.WeakPawnCount == 0) And (EvalEndgame.Scale.StrongPawnCount > 1))
@@ -4544,7 +4544,7 @@ Define EvalImbalance (warp=true)
 {
     Evaluate.EngineKnightCount = (Glob.Board.EngineRookBishopKnightCount - (Glob.Board.EngineRookCount + Glob.Board.EngineBishopCount));
     Evaluate.PlayerKnightCount = (Glob.Board.PlayerRookBishopKnightCount - (Glob.Board.PlayerRookCount + Glob.Board.PlayerBishopCount));
-    Call //("Imbalance hash table (4093 slots): key = piece counts of both sides in base 11, then the sides of plies 1 and 2");
+    Call //("Imbalance hash table");
     Evaluate.ImbalanceKey = ((((Glob.Board.EnginePawnCount * 11) + Evaluate.EngineKnightCount) * 11) + Glob.Board.EngineBishopCount);
     Evaluate.ImbalanceKey = ((((Evaluate.ImbalanceKey * 11) + Glob.Board.EngineRookCount) * 11) + Glob.Board.EngineQueenCount);
     Evaluate.ImbalanceKey = ((Evaluate.ImbalanceKey * 11) + Glob.Board.PlayerPawnCount);
@@ -4576,7 +4576,7 @@ Define EvalImbalance (warp=true)
     Call TaperedEval.Init;
     Evaluate.ImbalanceMg = ((Evaluate.EngineImbalance - Evaluate.PlayerImbalance) / 16);
     Evaluate.ImbalanceEg = ((Evaluate.EngineImbalanceEg - Evaluate.PlayerImbalanceEg) / 16);
-    Call //("No imbalance in the six endings that have their own scaling routine (KRPKR, KRPKB, KBPKB, KBPKN, KBPPKB, KRPPKRP)");
+    Call //("No imbalance for endgames with own scaling routine");
     If (((Glob.Board.PlayerRookBishopKnightCount == 1) And (Glob.Board.EngineRookBishopKnightCount == 1)) And ((Glob.Board.EngineQueenCount + Glob.Board.PlayerQueenCount) == 0))
     {
         Evaluate.ImbalanceFreeIdx = ((1 + (Glob.Board.EnginePawnCount + (9 * ((2 * Glob.Board.EngineRookCount) + Glob.Board.EngineBishopCount)))) + (27 * (Glob.Board.PlayerPawnCount + (9 * ((2 * Glob.Board.PlayerRookCount) + Glob.Board.PlayerBishopCount)))));
@@ -4586,7 +4586,7 @@ Define EvalImbalance (warp=true)
             Evaluate.ImbalanceEg = 0;
         }
     }
-    Call //("(x > 0) - (x < 0) is the sign of x; sign * floor(|x|) truncates towards zero");
+    Call //("Sign and truncation towards zero");
     Evaluate.ImbalanceMgTerm = (((Evaluate.ImbalanceMg > 0) - (Evaluate.ImbalanceMg < 0)) * floor((abs(Evaluate.ImbalanceMg) / 2)));
     Evaluate.ImbalanceEgTerm = (((Evaluate.ImbalanceEg > 0) - (Evaluate.ImbalanceEg < 0)) * floor((abs(Evaluate.ImbalanceEg) / 2)));
     Glob.Eval.TaperedMg += Evaluate.ImbalanceMgTerm;
@@ -4604,12 +4604,12 @@ Define EvalImbalance (warp=true)
 
 Define EvalKings(string Ply)(bool HasAttackTables) (warp=true)
 {
-    Call //("King safety of both sides (Engine +, Player -): pawn shelter and storm, king danger, king ring and king flank");
-    Call //("Per side: pawn shelter of the king square, or of a castling square (g / c file) still reachable when better; with attack tables the king-danger terms");
-    Call //("King ring: the 3 * 3 block around the king (block centre clamped to files b-g, ranks 2-7, king square apart) without those defended by two pawns of the king's side; the king square is a weak ring square when attacked and defended at most by our queen; rook / bishop on king ring: an enemy slider aiming at the ring without attacking it");
-    Call //("King danger: weighted sum of the attack features (weights are tuning constants; safe checks: two or more / one); score -danger * danger / 1024 middlegame, -danger / 8 endgame, both halved");
+    Call //("King safety: pawn shelter and storm, king danger, king ring and king flank");
+    Call //("Pawn shelter, king danger");
+    Call //("King ring");
+    Call //("King danger");
     Ret.EvalKings.Eval = 0;
-    Call //("Mobility total (middlegame) of all pieces, Engine - Player: an input of king danger");
+    Call //("Mobility");
     If HasAttackTables
     {
         EvalKings.MobilityEval = (Ret.EvalMajorsMinors.MobilityEval + 0);
@@ -4865,9 +4865,9 @@ Define EvalMajorsMinors(string Ply)(bool HasAttackTables) (warp=true)
     Ret.EvalMajorsMinors.Eval = 0;
     Ret.EvalMajorsMinors.MobilityEval = 0;
     Call TaperedEval.Init;
-    Call //("Outpost: relative rank 4-6, protected by an own pawn or with a pawn in front, no enemy pawn can ever attack it; knights also score an outpost one move away");
-    Call //("Uncontested outpost: knight on a wing outpost that attacks no enemy piece, at most one enemy piece on that wing: eg bonus per pawn on the wing");
-    Call //("Rook on a closed file: any blocked own pawn on the file counts, not only the front-most one");
+    Call //("Outposts");
+    Call //("Uncontested outpost");
+    Call //("Rook on closed file");
     EvalMajorsMinors.EvalPieceIdx = 1;
     Repeat (List.Length(EvalPiecesIdx.NonPawns))
     {
@@ -4978,7 +4978,7 @@ Define EvalMajorsMinors(string Ply)(bool HasAttackTables) (warp=true)
     }
     If (Not (HasAttackTables))
     {
-        Call //("Castling (without attack tables only): bonus once castled, penalty when castling is no longer possible (king moved, or both rooks moved)");
+        Call //("Evaluate early castling > possible castling > impossible castling");
         EvalMajorsMinors.CastlingState = Search.Stack.CastlingState[(Ply + 1)];
         EvalMajorsMinors.Side = 1;
         Repeat (2)
@@ -5219,9 +5219,9 @@ Define EvalOutpost(string InFile)(string InIsKnight)(string InOurPawn)(string In
 
 Define EvalPassedPawns(bool HasAttackTables) (warp=true)
 {
-    Call //("Passed pawn (bit file - 1 of PassedFiles): blocked by an enemy pawn it counts only with a helper; weight (5 * relative rank - 18) / 2, at least 1, scales king proximity and path terms");
-    Call //("Path to promotion (attack tables): file and adjacent files from the stop square on; attacked = enemy attack or enemy piece; unsafe = attacked and no own pawn defends (ones digit of the attack type mask)");
-    Call //("Unopposed pawn, not passed, no enemy pawn on adjacent files beyond its stop square: weight relative rank - 1, at least 1");
+    Call //("Passed pawn");
+    Call //("Path to promotion");
+    Call //("Unopposed pawn");
     EvalPawns.Side = 1;
     Repeat (2)
     {
@@ -5537,7 +5537,7 @@ Define EvalPassedPawns(bool HasAttackTables) (warp=true)
 
 Define EvalPawns(string Ply)(bool HasAttackTables) (warp=true)
 {
-    Call //("Pawn terms, own side +, opponent -: king proximity (endgame -8 per square from each king to its nearest own pawn, at most 6), pawn structure (pawn hash), passed and unopposed pawns");
+    Call //("Pawns: king proximity, pawn structure, passed and unopposed pawns");
     Call TaperedEval.Init;
     EvalPawns.EngineKingMinDist = 6;
     EvalPawns.PlayerKingMinDist = 6;
@@ -5593,7 +5593,7 @@ Define EvalPawns(string Ply)(bool HasAttackTables) (warp=true)
 
 Define EvalPawnStructure (warp=true)
 {
-    Call //("Pawn structure for the pawn hash: connected bonus; isolated, backward, doubled, weak lever, blocked penalties; weights for the own side, Sign = -1 mirrors them for the opponent");
+    Call //("Pawn structure: connected, isolated, backward, doubled pawns, weak lever, blocked pawns");
     EvalPawnStructure.Mg = 0;
     EvalPawnStructure.Eg = 0;
     Call CountStoppedPawns;
@@ -5899,7 +5899,7 @@ Define EvalQueen(string InPiece)(string InPieceSquareIdx)(string InSign) (warp=t
 
 Define EvalQueenThreats (warp=true)
 {
-    Call //("Knight / slider on queen, per side against the only enemy queen: safe squares (not own pawn, king or queen; no enemy pawn attack; not strongly protected; no king blocker) a queen move or knight jump away, attacked by our knight / rook / bishop; doubled with one queen on the board");
+    Call //("Knight attacks queen, sliders attack queen");
     EvalThreats.QueenThreat.Side = 1;
     Repeat (2)
     {
@@ -6054,7 +6054,7 @@ Define EvalQueenThreats (warp=true)
 
 Define EvalRestrictedSquares (warp=true)
 {
-    Call //("Restricted squares: attacked by both sides and not strongly protected by the defender; only squares with Engine attacks need a look (AttackDirtySq1)");
+    Call //("Restricted squares");
     EvalThreats.PlayerRestricted = 0;
     EvalThreats.EngineRestricted = 0;
     EvalThreats.DirtyIdx = 1;
@@ -6190,7 +6190,7 @@ Define EvalRook(string Ply)(bool HasAttackTables)(string InKingIdx)(string InOur
 
 Define EvalScale(string Ply)(string InPieceCount)(string InEgAdjust)(string InEgPhase)(string InPawnsOnBothFlanks) (warp=true)
 {
-    Call //("Scale factor sf (64 = none) of the side ahead in eg: adds eg * (128 - phase) / 128 * (sf - 64) / 64, truncated; opposite bishops use a factor on a 128 scale");
+    Call //("Apply endgame scale factor");
     Evaluate.EgEval = (Glob.Eval.EgTotal + InEgAdjust);
     Evaluate.StrongSide = ((Evaluate.EgEval > 0) - (Evaluate.EgEval < 0));
     Evaluate.EgScaleBase = (Evaluate.EgEval * InEgPhase);
@@ -6240,7 +6240,7 @@ Define EvalScale(string Ply)(string InPieceCount)(string InEgAdjust)(string InEg
             Evaluate.IsPawnlessSmallLead = (((Evaluate.StrongPawnCount == 0) And ((Evaluate.StrongMaterial - Evaluate.WeakMaterial) < (PieceMaterial[GoK_EngineBishop] + 1))) + 0);
             If ((Glob.Board.EngineBishopCount == 1) And (Glob.Board.PlayerBishopCount == 1))
             {
-                Call //("Opposite-coloured bishops: the file + rank sums of the two bishop squares differ in parity");
+                Call //("Opposite-coloured bishops");
                 Evaluate.BishopSquareSum = (((IdxToFile[Glob.Eval.EngineSingleBishopIdx] + IdxToRank[Glob.Eval.EngineSingleBishopIdx]) + IdxToFile[Glob.Eval.PlayerSingleBishopIdx]) + IdxToRank[Glob.Eval.PlayerSingleBishopIdx]);
                 If ((Not (((Evaluate.BishopSquareSum - (2 * floor((Evaluate.BishopSquareSum / 2)))) == 0))) And (Evaluate.IsPawnlessSmallLead == 0))
                 {
@@ -6372,10 +6372,10 @@ Define EvalScale(string Ply)(string InPieceCount)(string InEgAdjust)(string InEg
 
 Define EvalSpaceImpl (warp=true)
 {
-    Call //("Space: safe squares on files c-f of the own ranks 2-4, a second count when also behind an own pawn; weight = piece count - 2 + blocked pawns (max 9); needs attack tables");
+    Call //("Space");
     Call TaperedEval.Init;
     EvalSpaceImpl.KnightCount = (((Glob.Board.EngineRookBishopKnightCount + Glob.Board.PlayerRookBishopKnightCount) - (Glob.Board.EngineRookCount + Glob.Board.PlayerRookCount)) - (Glob.Board.EngineBishopCount + Glob.Board.PlayerBishopCount));
-    Call //("Non-pawn material in middlegame piece values (queen 2538, rook 1276, bishop 825, knight 781): space counts from 11551 on");
+    Call //("Space only with enough non-pawn material");
     EvalSpaceImpl.NonPawnMaterial = ((2538 * (Glob.Board.EngineQueenCount + Glob.Board.PlayerQueenCount)) + ((1276 * (Glob.Board.EngineRookCount + Glob.Board.PlayerRookCount)) + ((825 * (Glob.Board.EngineBishopCount + Glob.Board.PlayerBishopCount)) + (781 * EvalSpaceImpl.KnightCount))));
     If (Not ((EvalSpaceImpl.NonPawnMaterial < 11551)))
     {
@@ -6458,15 +6458,15 @@ Define EvalSpaceImpl (warp=true)
 
 Define EvalThreats(bool HasAttackTables) (warp=true)
 {
-    Call //("Threats of both sides (Engine +, Player -): by minor / rook, hanging piece, threat by king, pawn push, safe pawn, knight / slider on queen, restricted squares");
+    Call //("Threats");
     Call TaperedEval.Init;
     Ret.EvalThreats.Eval = 0;
     EvalThreats.EngineKingThreat = 0;
     EvalThreats.PlayerKingThreat = 0;
     If HasAttackTables
     {
-        Call //("Per piece (Sign = its side): threat by pawn push; when attacked: threat by minor / rook, hanging piece, weak queen protection, threat by king, threat by safe pawn");
-        Call //("Attack masks hold one decimal digit per attacker type: pawn 1, knight 10, bishop 100, rook 1000, queen 10000; threat weights: middlegame / endgame pair per victim type");
+        Call //("Minor threats, rook threats, hanging pieces, weak queen protection, king threat, safe pawn attack");
+        Call //("Attack masks and threat weights");
         EvalThreats.EvalPieceIdx = 1;
         Repeat (List.Length(EvalPiecesIdx.All))
         {
@@ -6669,7 +6669,7 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
     Ret.Evaluate.IsWindowLazy = 0;
     If ((Glob.Board.PlayerKingIdx == 0) Or (Glob.Board.EngineKingIdx == 0))
     {
-        Call //("A king was captured: mate score, counted in plies from game start");
+        Call //("King was captured => checkmate evaluation");
         If ((Glob.Board.PlayerKingIdx == 0) And (Glob.Board.EngineKingIdx == 0))
         {
             Ret.Evaluate.Eval<Nullable> = 0;
@@ -6730,7 +6730,7 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
         }
         Evaluate.IsLazy = 0;
         Call GetPawnStructureEval;
-        Call //("Lazy evaluation: skip pieces, king safety and threats when |mg + eg| exceeds a margin that grows with the non-pawn material");
+        Call //("Lazy evaluation");
         Evaluate.MaterialMargin = floor(((Ret.TaperedEval.Init.EngineMaterial + Ret.TaperedEval.Init.PlayerMaterial) / Const.LazyEvalMaterialDivisor));
         Evaluate.LazyMargin = (Const.LazyEvalBaseMargin + Evaluate.MaterialMargin);
         Evaluate.LazyEval = ((Glob.Eval.MgTotal + Glob.Eval.EgTotal) + (Ret.GetPawnStructureEval.EvalMg + Ret.GetPawnStructureEval.EvalEg));
@@ -6746,7 +6746,7 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
         Evaluate.HasAttackTables = Ret.PrepareEvalPieces.HasAttackTables;
         If (Evaluate.IsLazy == 1)
         {
-            Call //("Lazy exit: material, piece squares and imbalance are in; pawn structure and passed-pawn counts (for winnable and scale factor) come from the pawn hash table");
+            Call //("Lazy exit => pawn structure from pawn hash");
             Evaluate.MajorsMinorsEval = 0;
             Evaluate.PawnHashSlot = Ret.GetPawnStructureEval.Locate.SlotIdx;
             Evaluate.PawnStructureMg = (PawnHash.StructureMg[Evaluate.PawnHashSlot] + 0);
@@ -6779,7 +6779,7 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
             }
             Call EvalKings(Ply)((Evaluate.HasAttackTables == 1));
             Evaluate.ThreatsEval = Ret.EvalKings.Eval;
-            Call //("Second lazy exit, after pieces, mobility, king safety and passed pawns: threats and space are skipped when |mg + eg| exceeds the second margin");
+            Call //("Second lazy exit => skip threats and space");
             Evaluate.LazyMargin2 = (Const.LazyEvalBaseMargin2 + Evaluate.MaterialMargin);
             If (Not ((abs((Glob.Eval.MgTotal + Glob.Eval.EgTotal)) > Evaluate.LazyMargin2)))
             {
@@ -6802,11 +6802,11 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
         Call EvalWinnability(Evaluate.PieceCount)(Evaluate.PawnsEval)(Evaluate.MajorsMinorsEval)(Evaluate.ThreatsEval)(Evaluate.EngineImbalance)(Evaluate.PlayerImbalance);
         Call EvalScale(Ply)(Evaluate.PieceCount)(Evaluate.EgAdjust)(Evaluate.EgPhase)(Evaluate.PawnsOnBothFlanks);
         Ret.Evaluate.Eval<Nullable> = (((Ret.Evaluate.Eval<Nullable> > 0) - (Ret.Evaluate.Eval<Nullable> < 0)) * floor(abs(Ret.Evaluate.Eval<Nullable>)));
-        Call //("Evaluation grain: the score is rounded towards zero to a multiple of 8");
+        Call //("Evaluation grain");
         Ret.Evaluate.Eval<Nullable> = (((Ret.Evaluate.Eval<Nullable> > 0) - (Ret.Evaluate.Eval<Nullable> < 0)) * (8 * floor((abs(Ret.Evaluate.Eval<Nullable>) / 8))));
         Ret.Evaluate.Eval<Nullable> += (Const.Eval.SideToMoveBonus * Search.Stack.PlySign[(Ply + 1)]);
         Ret.Evaluate.Eval<Nullable> = floor(Ret.Evaluate.Eval<Nullable>);
-        Call //("Two knights against a lone king, for either side: one side has exactly two knights and nothing else (no queen, rook, bishop or pawn), the other side has only its king");
+        Call //("Two knights against lone king");
         If (((((((((Glob.Board.PlayerRookBishopKnightCount == 0) And (Glob.Board.EnginePawnCount == 0)) And (Glob.Board.EngineBishopCount == 0)) And (Glob.Board.EngineQueenCount == 0)) And (Glob.Board.EngineRookCount == 0)) And (Glob.Board.EngineRookBishopKnightCount == 2)) And (Glob.Board.PlayerQueenCount == 0)) And (Glob.Board.PlayerPawnCount == 0)) Or ((((((((Glob.Board.PlayerPawnCount == 0) And (Glob.Board.EngineRookBishopKnightCount == 0)) And (Glob.Board.PlayerQueenCount == 0)) And (Glob.Board.PlayerRookCount == 0)) And (Glob.Board.PlayerRookBishopKnightCount == 2)) And (Glob.Board.EngineQueenCount == 0)) And (Glob.Board.EnginePawnCount == 0)) And (Glob.Board.PlayerBishopCount == 0)))
         {
             Ret.Evaluate.Eval<Nullable> = 0;
@@ -6826,7 +6826,7 @@ Define Evaluate(string Ply)(bool FullEval) (warp=true)
 
 Define EvalWinnability(string InPieceCount)(string InPawnsEval)(string InMajorsMinorsEval)(string InThreatsEval)(string InEngineImbalance)(string InPlayerImbalance) (warp=true)
 {
-    Call //("Winnable: the complexity of the position (passed pawns, pawns, king outflanking, pawns on both flanks, infiltration, pawn ending) adjusts eg, and mg downwards only, never past zero");
+    Call //("Winnable");
     Evaluate.KingOutflanking = (abs((IdxToFile[Glob.Board.EngineKingIdx] - IdxToFile[Glob.Board.PlayerKingIdx])) + (IdxToRank[Glob.Board.EngineKingIdx] - IdxToRank[Glob.Board.PlayerKingIdx]));
     Evaluate.PawnsOnBothFlanks = ((((((((((PawnCount[1] + PawnCount[9]) + PawnCount[2]) + PawnCount[10]) + PawnCount[3]) + PawnCount[11]) + PawnCount[4]) + PawnCount[12]) > 0) And ((((((((PawnCount[5] + PawnCount[13]) + PawnCount[6]) + PawnCount[14]) + PawnCount[7]) + PawnCount[15]) + PawnCount[8]) + PawnCount[16]) > 0)) * 1);
     Evaluate.Complexity = floor((((((((((9 * Glob.Eval.PassedCount) + (12 * (Glob.Board.EnginePawnCount + Glob.Board.PlayerPawnCount))) + (9 * Evaluate.KingOutflanking)) + (21 * Evaluate.PawnsOnBothFlanks)) + (24 * ((Glob.Board.PlayerKingIdx < 33) Or (Glob.Board.EngineKingIdx > 32)))) + (51 * (InPieceCount == 0))) - (43 * ((Evaluate.PawnsOnBothFlanks == 0) And (Evaluate.KingOutflanking < 0)))) - 110) / 2));
@@ -7450,7 +7450,7 @@ Define FillBoard (warp=true)
 
 Define FindAndAddSafePawnPush(string SourceIdx)(string TargetIdx)(string AttackedPiece)(string Factor) (warp=true)
 {
-    Call //("Threat by pawn push: the enemy pawn on SrcIdx (checked by the caller) can push to TgtIdx, safe and not attacked by a pawn there, and then attacks AttackedPiece; credited once per piece");
+    Call //("Threat by pawn push");
     If ((TargetIdx > 8) And (TargetIdx < 57))
     {
         If (Board[(TargetIdx + 0)] == 0)
@@ -7499,8 +7499,8 @@ Define FindAndAddSafePawnPush(string SourceIdx)(string TargetIdx)(string Attacke
 
 Define FindPassedPawns (warp=true)
 {
-    Call //("Passed pawns per side for the pawn hash: files as bit set (bit file - 1) and count");
-    Call //("Passed: unopposed, adjacent enemy pawns ahead only levers (or only lever pushes, no more than the phalanx) and fewer than 2 per adjacent file within 6 squares; or blocked by a pawn on relative rank >= 5 with a helper that can advance");
+    Call //("Passed pawns per side");
+    Call //("Passed pawn detection");
     FindPassedPawns.Side = 1;
     Repeat (2)
     {
@@ -7685,7 +7685,7 @@ Define GenerateMoves(string Ply)(bool CalcAttackState)(bool CapturesOnly)(bool I
     }
     If ((Not (CapturesOnly)) And (Not (CalcAttackState)))
     {
-        Call //("Castling: CastlingBit[8 * state + n] = flag n of the castling state, weight CastlingStatePow2[n] (1 castled, 2 king moved, 3 kingside rook moved, 4 queenside rook moved; 5 .. 8 the same for the opponent); squares between king and rook empty; king squares unattacked tested here when the attack tables are computed, else in IsCastlingPathSafe");
+        Call //("Castling: squares between king and rook must be empty, king path not attacked");
         GenerateMoves.CastlingState<Nullable> = Search.Stack.CastlingState[Ply];
         GenerateMoves.CastlingBitIdx = (8 * GenerateMoves.CastlingState<Nullable>);
         GenerateMoves.SnapshotBase = ((Ply - 1) * Const.SnapshotPlyStride);
@@ -7754,7 +7754,7 @@ Define GenerateMovesForSource(string Ply)(string SourceIdx)(bool CalcAttackState
     GenerateMovesForSource.SourceIdx = (SourceIdx + 0);
     If CalcAttackState
     {
-        Call //("Attack tables: AddAttackWalk reads the source piece and its pin line from Glob.GenMoves.* (pawns ignore pins); pawns walk their two capture targets, knight / king their lookup group, rook / bishop their ray group, the queen both ray groups");
+        Call //("Create attack tables for piece");
         Glob.GenerateMoves.SourcePiece = (Board[(GenerateMovesForSource.SourceIdx + 0)] + 0);
         Glob.GenerateMoves.PieceType = abs(Glob.GenerateMoves.SourcePiece);
         GenerateMovesForSource.LookupBase = ((GenerateMovesForSource.SourceIdx - 1) * Const.LookupGroup.PerSquare);
@@ -7804,7 +7804,7 @@ Define GenerateMovesForSource(string Ply)(string SourceIdx)(bool CalcAttackState
     GenerateMovesForSource.Piece = (Board[(GenerateMovesForSource.SourceIdx + 0)] + 0);
     If (((GenerateMovesForSource.Piece + 0) == (GoK_PlayerPawn + 0)) Or ((GenerateMovesForSource.Piece + 0) == (GoK_EnginePawn + 0)))
     {
-        Call //("Pawns of both colors: own pawns step +8, opponent pawns -8; PawnRelRank = rank seen from the pawn's side (2 = start rank, 7 = before promotion); order: capture toward file a, capture toward file h, single step, double step, en passant (EnPassantTgtIdx = square of the pawn that just made a double step)");
+        Call //("Pawn moves (generated via code logic)");
         GenerateMovesForSource.File = (IdxToFile[(GenerateMovesForSource.SourceIdx + 0)] + 0);
         GenerateMovesForSource.Rank = (IdxToRank[(GenerateMovesForSource.SourceIdx + 0)] + 0);
         If (GenerateMovesForSource.Piece > 0)
@@ -7975,13 +7975,13 @@ Define GetBoardString (warp=true)
 
 Define GetCastlingState (warp=true)
 {
-    Call //("Castling state from the game flags: flag k has the value CastlingStatePow2[k]");
+    Call //("Castling state from game flags");
     Ret.GetCastlingState.CastlingState = ((((Glob.Board.HasEngineCastled * CastlingStatePow2[1]) + (Glob.Board.HasEngineKingMoved * CastlingStatePow2[2])) + ((Glob.Board.HasEngineRookKSMoved * CastlingStatePow2[3]) + (Glob.Board.HasEngineRookQSMoved * CastlingStatePow2[4]))) + (((Glob.Board.HasPlayerCastled * CastlingStatePow2[5]) + (Glob.Board.HasPlayerKingMoved * CastlingStatePow2[6])) + ((Glob.Board.HasPlayerRookKSMoved * CastlingStatePow2[7]) + (Glob.Board.HasPlayerRookQSMoved * CastlingStatePow2[8]))));
 }
 
 Define GetCorrectionHistoryIndices(string Ply) (warp=true)
 {
-    Call //("Correction-history indices (100000 entries per ply and table): pawn, non-pawn per side, major-piece keys; continuation keys of the moves 1 + 2 and 1 + 4 plies back (piece-to key < 804)");
+    Call //("Correction history indices");
     GetCorrectionHistoryIndices.BaseIdx = Search.Stack.PlyCorrectionBaseIdx[Ply];
     GetCorrectionHistoryIndices.Hash = ((Glob.Board.CurrentHash - Glob.Board.NonPawnHashEngine) - Glob.Board.NonPawnHashPlayer);
     GetCorrectionHistoryIndices.Quotient = floor((GetCorrectionHistoryIndices.Hash / Const.CorrectionHistory.SideSize));
@@ -8031,7 +8031,7 @@ Define GetCurrentMove(num Ply) (warp=true)
 
 Define GetHashfull(string Age) (warp=true)
 {
-    Call //("Hashfull (UCI): permill of the first 1000 entries whose age lies between the start of the current search (Age rounded down to a multiple of 100) and Age");
+    Call //("Hashfull");
     Ret.GetHashfull.Permill = 0;
     GetHashfull.MaxAgeDelta = (Age - (floor((Age / 100)) * 100));
     GetHashfull.AgeNow = (Age % 131072);
@@ -8054,7 +8054,7 @@ Define GetImproving(string Ply) (warp=true)
 {
     If ((Search.Stack.Improving<Nullable>[Ply] + 0) == (Const.Null + 0))
     {
-        Call //("Improving: static score above the one 2 plies back (4 plies back when that one is unknown; 1 when no comparison is possible); never in check");
+        Call //("Improving: static eval better than 2 plies back");
         GetImproving.IsImproving = 0;
         If (Not ((Search.Stack.CheckedState[Ply] == 1)))
         {
@@ -8139,7 +8139,7 @@ Define GetMoveNotation(num Move) (warp=true)
     GetMoveNotation.File = IdxToFile[GetMoveNotation.TargetIdx];
     GetMoveNotation.NotationRank = (9 - IdxToRank[GetMoveNotation.TargetIdx]);
     Ret.GetMoveNotation.Notation = Operator.Join(Ret.GetMoveNotation.Notation, Operator.Join(Operator.LetterOf("abcdefgh", GetMoveNotation.File), GetMoveNotation.NotationRank));
-    Call //("A promotion move ends in a dot and the promotion piece: 1 queen, 2 rook, 3 bishop, 4 knight");
+    Call //("Promotion piece is encoded as decimal digit of the move");
     GetMoveNotation.MoveLength = Variable.Length(Ret.GetPhysicalMove.Move);
     If (Operator.LetterOf(Ret.GetPhysicalMove.Move, (GetMoveNotation.MoveLength - 1)) == ".")
     {
@@ -8180,7 +8180,7 @@ Define GetMoveScore(string SourcePieceParam)(string TargetPieceParam)(string Sou
     GetMoveScore.TargetIdx = (TargetIdx + 0);
     GetMoveScore.Move = (Move + 0);
     GetMoveScore.Ply = (Ply + 0);
-    Call //("Move score bands, picked in this order: 9100000 hash move, 8000000 evasion, 7100000 good capture, 7000000 queen promotion, 6000000 / 5000000 killer moves, 4000000 counter move, 2100000 quiet move, 1000000 losing capture; each band + its own ordering terms");
+    Call //("Move ordering score bands: hash move > evasion > good capture > promotion > killer > counter > quiet > losing capture");
     Ret.GetMoveScore.Score = 0;
     If ((Search.Stack.PickedPseudoLegalMovesCount[GetMoveScore.Ply] + 0) > 0)
     {
@@ -8266,7 +8266,7 @@ Define GetMoveScore(string SourcePieceParam)(string TargetPieceParam)(string Sou
     GetMoveScore.MainHistoryTerm = (851 * floor(((Ret.GetStats.MainScore * 16334) / 7183)));
     GetMoveScore.ContinuationHistoryTerm = floor(((((((1043 * (Ret.GetStats.Cont1Score + (Ret.GetStats.Cont1Score == -1))) + (951 * Ret.GetStats.Cont2Score)) + (561 * Ret.GetStats.Cont4Score)) + (293 * Ret.GetStats.Cont6Score)) * 16443) / 29952));
     Ret.GetMoveScore.Score = (2100000 + floor(((GetMoveScore.MainHistoryTerm + GetMoveScore.ContinuationHistoryTerm) / 1024)));
-    Call //("Quiet check (the piece attacks the enemy king from its target square) with SEE >= -43: + 9994");
+    Call //("Quiet check bonus");
     If ((((GetMoveScore.Move == floor(GetMoveScore.Move)) And (Not (((abs(GetMoveScore.SourcePieceParam) + 0) == (GoK_EngineKing + 0))))) And (Not ((GetMoveScore.SourcePieceParam == 0)))) And (GetMoveScore.SourceIdx > 0))
     {
         GetMoveScore.KingIdx = Glob.Board.EngineKingIdx;
@@ -8370,7 +8370,7 @@ Define GetOpeningMoves (warp=true)
 
 Define GetPawnStructureEval (warp=true)
 {
-    Call //("Pawn hash probe: structure score and passed-pawn files, computed and stored on a miss; the debug log forces a miss so that the terms are logged");
+    Call //("Probe pawn hash table");
     Call GetPawnStructureEval.Locate;
     GetPawnStructureEval.Slot = Ret.GetPawnStructureEval.Locate.SlotIdx;
     If (Glob.Eval.DebugLog == 1)
@@ -8408,7 +8408,7 @@ Define GetPawnStructureEval (warp=true)
 
 Define GetPawnStructureEval.Locate (warp=true)
 {
-    Call //("Pawn hash key = position hash - non-pawn hashes of both sides");
+    Call //("Pawn hash key");
     Ret.GetPawnStructureEval.Locate.PawnHash = ((Glob.Board.CurrentHash - Glob.Board.NonPawnHashEngine) - Glob.Board.NonPawnHashPlayer);
     Ret.GetPawnStructureEval.Locate.SlotIdx = ((Ret.GetPawnStructureEval.Locate.PawnHash - (Const.PawnHashEntryCount * floor((Ret.GetPawnStructureEval.Locate.PawnHash / Const.PawnHashEntryCount)))) + 1);
 }
@@ -8426,7 +8426,7 @@ Define GetPhysicalMove(num Move) (warp=true)
     }
     Else
     {
-        Call //("Player on Black: squares are rank-mirrored, own and opponent castling codes swap");
+        Call //("Player on Black => mirror squares and swap castling codes");
         GetPhysicalMove.SourceIdx = floor((Move / 100));
         If (Not ((GetPhysicalMove.SourceIdx == 0)))
         {
@@ -8721,7 +8721,7 @@ Define GetPvUci(string RootMove)(string IsWhiteToMove) (warp=true)
 
 Define GetRepetitionCount (warp=true)
 {
-    Call //("Occurrences of the current position in the game history, same side to move");
+    Call //("Count position occurrences in game history");
     GetRepetitionCount.Position = BoardHistory[List.Length(BoardHistory)];
     GetRepetitionCount.MetaState = BoardHistoryMetaState[List.Length(BoardHistoryMetaState)];
     GetRepetitionCount.BoardHistoryIdx = (List.Length(BoardHistory) - 2);
@@ -8760,7 +8760,7 @@ Define GetRepetitionKey(string Ply)(string PliesBack) (warp=true)
 
 Define GetSliderBlockerCount(string SourceIdx)(string TargetIdx) (warp=true)
 {
-    Call //("Pieces between a rook / bishop / queen on SrcIdx and TgtIdx, not counting pieces of the slider's own code (battery); 99 = no slider on SrcIdx, or TgtIdx not on its lines");
+    Call //("Count pieces between slider and target square");
     GetSliderBlockerCount.Piece = (Board[(SourceIdx + 0)] + 0);
     GetSliderBlockerCount.PieceType = abs(GetSliderBlockerCount.Piece);
     Ret.GetSliderBlockerCount.Count = 0;
@@ -8808,7 +8808,7 @@ Define GetStaticEval(string Ply) (warp=true)
 
 Define GetStats(string SourcePieceParam)(string Move)(string Ply) (warp=true)
 {
-    Call //("History score of a move: 2 * main + 2 * continuation (1 ply back) + continuation (2, 4, 6 plies back); the parts in Ret.GetStats.*");
+    Call //("History score: main + continuation histories");
     GetStats.SourcePiece = (SourcePieceParam + 0);
     GetStats.Move = (Move + 0);
     GetStats.Ply = (Ply + 0);
@@ -8838,7 +8838,7 @@ Define GetStats(string SourcePieceParam)(string Move)(string Ply) (warp=true)
     }
     If (GetStats.HasMainHistory == 1)
     {
-        Call //("Main history index: side base + from * 64 + to, + 8400 per threat bucket (2 * from square attacked + to square attacked)");
+        Call //("Main history index, including threat state");
         GetStats.SnapshotBase = ((GetStats.Ply - 1) * Const.SnapshotPlyStride);
         Ret.GetStats.MainScore = (Search.Stack.PlyHistoryBaseIdx[GetStats.Ply] + ((GetStats.SourceIdx * 64) + GetStats.TargetIdx));
         If (Search.Stack.BoardAttackedCalculated[GetStats.Ply] == 1)
@@ -8848,7 +8848,7 @@ Define GetStats(string SourcePieceParam)(string Move)(string Ply) (warp=true)
         Ret.GetStats.MainScore = HistoryMoveScores[Ret.GetStats.MainScore];
         GetStats.PieceToKey = (((GetStats.MovedPieceIdx - 1) * 64) + GetStats.TargetIdx);
     }
-    Call //("Continuation history exists on TurboWarp only (Scratch 3 list limit): no table, no lookup");
+    Call //("Continuation history on TurboWarp only (Scratch 3 list limit)");
     If (Glob.Config.IsScratch3 == 0)
     {
         GetStats.ContBase = Search.Stack.PlyContinuationBaseIdx[GetStats.Ply];
@@ -8901,7 +8901,7 @@ Define GetTargetIdx(num SourceIdx)(num DeltaX)(num DeltaY) (warp=true)
 
 Define GetTTNodeHash(string BoardHash)(string Ply) (warp=true)
 {
-    Call //("Node hash = (((side + 1) * 67 + en passant square + 1) * 11111117 + castling state + 1) * 97 + board hash, Null counted as 0; board hash = sum of 46-bit piece-square values, node hash < 2^52, exact in a double");
+    Call //("Node hash from board hash, side, en-passant square and castling state");
     GetTTNodeHash.EnPassantIdx = Search.Stack.EnPassantTargetIdx[Ply];
     If ((GetTTNodeHash.EnPassantIdx + 0) == 0)
     {
@@ -8974,7 +8974,7 @@ Define GivesCheckFast(string Ply) (warp=true)
 
 Define Imbalance(string Ply) (warp=true)
 {
-    Call //("Material imbalance of the side of ply Ply: piece-count pairs weighted by table; piece types 1-6 = bishop pair, pawn, knight, bishop, rook, queen");
+    Call //("Material imbalance");
     Ret.Imbalance.Eval = 0;
     Ret.Imbalance.EvalEg = 0;
     List.DeleteAll(TemporaryNumberList1);
@@ -9636,7 +9636,7 @@ Define InitBook (warp=true)
     List.Add(OpeningMovesNeutral, 5337132152361228372911275143021963460418625327364336071358411330415103120067061353440925);
     List.Add(OpeningMovesNeutral, 53371127634613215143122837280428523627364336282058430722593106136235021900670065);
     List.Add(OpeningMovesNeutral, 5236122859380722634611275345021958522736);
-    Call //("other 1.d4");
+    Call //("Other 1.d4");
     List.Add(OpeningMovesNeutral, 5337132152361228372911275143041863460312);
     List.Add(OpeningMovesNeutral, 533713296346072246291220294622375236202862440219);
     Call //("English");
@@ -9650,7 +9650,7 @@ Define InitBook (warp=true)
     Call //("Reti");
     List.Add(OpeningMovesNeutral, 533713215236122837290312634611275143021962532736433607135843133000670917);
     List.Add(OpeningMovesNeutral, 533713296346021962260722524406275143006500671220);
-    Call //("other first moves");
+    Call //("Other first moves");
     List.Add(OpeningMovesNeutral, 5135112763460722);
     If (Glob.Config.IsScratch3 == 0)
     {
@@ -9707,7 +9707,7 @@ Define InitBook (warp=true)
     List.Add(OpeningMovesPlayer, 5337122837280722523604286346033951353946554628255843);
     Call //("Queen's Gambit");
     List.Add(OpeningMovesPlayer, 523612285938072263460330513513216042);
-    Call //("other 1.d4");
+    Call //("Other 1.d4");
     List.Add(OpeningMovesPlayer, 523613293629021963460413593813343852345058430634575850414328);
     List.Add(OpeningMovesPlayer, 523613293629021963461220292006205843);
     List.Add(OpeningMovesPlayer, 52361329362912206346);
@@ -9765,7 +9765,7 @@ Define InitBook (warp=true)
         List.Add(OpeningMovesPlayer, 6346072251351127524402195843132155470613625512283528212844362736);
         List.Add(OpeningMovesPlayer, 63460722513511275843021955471228523613213528212862552736463606273642273459313443504300650067162431220422602822432826091726274322626006056020);
         List.Add(OpeningMovesPlayer, 634612285236132151352835534510264933111933261926504207224235263562350620006700655843);
-        Call //("other 1.d4");
+        Call //("Other 1.d4");
         List.Add(OpeningMovesPlayer, 5236132936290219634604135938133438523413584319295337072246291329543829276046);
         List.Add(OpeningMovesPlayer, 523613293629021963460413593814222922);
         List.Add(OpeningMovesPlayer, 5236132936290219634604135938133438523413584319295337072246291329543829216046);
@@ -9813,7 +9813,7 @@ Define InitBook (warp=true)
     List.Add(OpeningMovesEngine, 63461228513511195236132153450722);
     List.Add(OpeningMovesEngine, 63461228513511193528192858431321);
     List.Add(OpeningMovesEngine, 6346122851351119352819285236072258430219);
-    Call //("other first moves");
+    Call //("Other first moves");
     List.Add(OpeningMovesEngine, 554712286255132952440722634602190067162451352835443504606260032150420620);
     List.Add(OpeningMovesEngine, 584312285337283643531329534703216346142262261119263302173342172742212721);
     List.Add(OpeningMovesEngine, 4941122863461127534502195135283650340722342619255244364559451018);
@@ -9893,11 +9893,11 @@ Define InitBook (warp=true)
         List.Add(OpeningMovesEngine, 53371329634602196226091726331026334207220067062749330102332617264629192952362736603612205438291936440065);
         Call //("Caro-Kann");
         List.Add(OpeningMovesEngine, 53371119523612283729192736271321);
-        Call //("other first moves");
+        Call //("Other first moves");
         List.Add(OpeningMovesEngine, 544613295843021953370627623512205244162463530440554740484328485561520504606203486255485564611925);
         List.Add(OpeningMovesEngine, 58431228534507225236112763460219);
         List.Add(OpeningMovesEngine, 5042122859500722534503306346132158431624);
-        Call //("other 1.d4");
+        Call //("Other 1.d4");
         List.Add(OpeningMovesEngine, 5236132151351228584311195345021263460722);
         List.Add(OpeningMovesEngine, 523613215135122863462835534507226235112700670917362704606260062735620065);
     }
@@ -9926,7 +9926,7 @@ Define InitBook (warp=true)
             InitBook.OpeningMoveIdx += 1;
         }
     }
-    Call //("Player black: lines become physical 4-digit move codes; a line whose first move starts from square 9 or 16 (a2, h2) is emptied");
+    Call //("Player on Black => convert book lines to physical move codes");
     If (Glob.Game.IsPlayerBlack == 1)
     {
         InitBook.OpeningMoveIdx = 1;
@@ -9991,7 +9991,7 @@ Define InitBookMap (warp=true)
 
 Define InitBookMapImpl(string Ply)(string GameMovesLen)(string Move)(bool Init) (warp=true)
 {
-    Call //("Book moves of the current position: the move after GameMovesLen characters of every line still matching, then the same for each such move one ply deeper");
+    Call //("Collect book moves for current position");
     List.DeleteAll(OpeningMovesResult);
     InitBookMapImpl.OpeningMovesMapStackIdx = 1;
     InitBookMapImpl.Stride = (List.Length(OpeningMovesSplit) / List.Length(OpeningMoves));
@@ -10076,7 +10076,7 @@ Define InitBookMapImpl(string Ply)(string GameMovesLen)(string Move)(bool Init) 
 
 Define InitCaptureVictimBonus (warp=true)
 {
-    Call //("Capture ordering bonus by victim type, indexed by PieceIdxLookup; queen and king 1289");
+    Call //("Capture ordering bonus by victim type");
     List.DeleteAll(CaptureVictimBonus);
     Repeat (6)
     {
@@ -10090,7 +10090,7 @@ Define InitCaptureVictimBonus (warp=true)
 
 Define InitCastlingKingSquares (warp=true)
 {
-    Call //("King from / to square of each castling move code, list index = code - 64");
+    Call //("King squares per castling move");
     List.DeleteAll(CastlingKingSourceIdx);
     List.DeleteAll(CastlingKingTargetIdx);
     Repeat (4)
@@ -10110,7 +10110,7 @@ Define InitCastlingKingSquares (warp=true)
 
 Define InitChebyshev (warp=true)
 {
-    Call //("ChebyshevDistance[from * 100 + to] = king distance between two squares");
+    Call //("King distance lookup table");
     List.DeleteAll(ChebyshevDistance);
     Repeat (6500)
     {
@@ -10173,7 +10173,7 @@ Define InitEngine (warp=true)
     List.Add(ImbalanceFreeMaterial, 100101000);
     List.Add(ImbalanceFreeMaterial, 100101002);
     List.Add(ImbalanceFreeMaterial, 100201001);
-    Call //("Endings without imbalance: index = 1 + own (pawns + 9 * (2 * rooks + bishops)) + 27 * the same for the opponent, as in Evaluate");
+    Call //("Endgames without imbalance");
     InitEngine.FreeSideRange = 27;
     List.DeleteAll(ImbalanceFreeLookup);
     Repeat ((InitEngine.FreeSideRange * InitEngine.FreeSideRange))
@@ -10215,7 +10215,7 @@ Define InitEngine (warp=true)
     Glob.Board.HasPlayerRookKSMoved = 0;
     Glob.Board.HasPlayerRookQSMoved = 0;
     Call InitCastlingKingSquares;
-    Call //("Piece codes on the board: material value, positive for the own side and negative for the opponent");
+    Call //("Piece codes: material value, positive for own side, negative for opponent");
     GoK_Empty = 0;
     GoK_PlayerKing = -6;
     GoK_PlayerQueen = -5;
@@ -10301,7 +10301,7 @@ Define InitEngine (warp=true)
     Const.MaxMovesPerGeneration = 300;
     Const.PawnHashEntryCount = 65536;
     Const.LazyEvalBaseMargin = 1815;
-    Call //("Correction history: weight of each table in the static score, as weight * table / 512 (tables bounded +-1024)");
+    Call //("Correction history weights");
     Const.CorrectionHistory.PawnWeight = 27;
     Const.CorrectionHistory.SideSize = 100000;
     If (Glob.Config.IsScratch3 == 1)
@@ -10310,14 +10310,14 @@ Define InitEngine (warp=true)
     }
     Const.CorrectionHistory.NonPawnWeight = 23;
     Const.CorrectionHistory.ContinuationWeight = 15;
-    Call //("Material key: piece counts as digits of this base");
+    Call //("Material key");
     Const.Eval.MaterialKeyBase = 16;
-    Call //("Tapered piece-square cache: index = phase * PhaseStride + color * ColorStride + piece type * PieceStride + square, phases 0 .. 128");
+    Call //("Tapered piece-square cache");
     Const.TaperedPSTCache.PhaseStride = 1536;
     Const.TaperedPSTCache.PlayerStride = 768;
     Const.TaperedPSTCache.PieceStride = 64;
     Const.TaperedPSTCache.Size = 198144;
-    Call //("Side-to-move bonus of the evaluation (Evaluate adds it for the side to move); the corrections of the null-move static score and of the static-eval-difference history bonus use the same constant");
+    Call //("Tempo");
     Const.Eval.SideToMoveBonus = 14;
     Const.History.BonusQuadratic = 8;
     Const.History.BonusLinear = 240;
@@ -10326,7 +10326,7 @@ Define InitEngine (warp=true)
     Const.History.BigFailHighMargin = 63;
     Const.History.FailLowExtraMarginPerDepth = 35;
     Const.History.ContinuationGravity = 29952;
-    Call //("Pruning margins: razoring, reverse futility, futility, quiescence futility");
+    Call //("Pruning margins");
     Const.Razoring.MarginBase = 174;
     Const.Razoring.MarginPerDepthSquared = 129;
     Const.ReverseFutility.MarginPerPly = 84;
@@ -10334,10 +10334,10 @@ Define InitEngine (warp=true)
     Const.Futility.MarginBase = 103;
     Const.Futility.MarginPerPly = 127;
     Const.QS.FutilityMargin = 59;
-    Call //("Futility pruning: 0 = off, 1 = on");
+    Call //("Futility pruning on/off");
     Const.Pruning.Futility.IsEnabled = 1;
     Const.TT.AgePlyPerSearch = 8;
-    Call //("ProbCut: 0 = off, 1 = on");
+    Call //("Probcut on/off");
     Const.ProbCut.IsEnabled = 0;
     Const.LazyEvalWindowMargin = 400;
     Const.LazyEvalBaseMargin2 = 1042;
@@ -10363,7 +10363,7 @@ Define InitEngine (warp=true)
     List.Add(AttackTypeMaskWeights, 0);
     Const.CharsUpperCase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     List.DeleteItem(CharsUpperCaseList, all);
-    Call //("CastlingBit: the 8 bits of each castling state 0 .. 255, highest bit first");
+    Call //("Castling state bit lookup table");
     List.DeleteItem(CastlingBit, all);
     InitEngine.Idx = 0;
     Repeat (256)
@@ -10388,7 +10388,7 @@ Define InitEngine (warp=true)
     {
         List.Add(PawnCount, 0);
     }
-    Call //("Generated moves are stored in per-ply segments of the Moves list");
+    Call //("Generated moves are stored in per-ply segments within Moves list");
     List.DeleteAll(Search.Stack.Moves);
     List.DeleteAll(Search.Stack.MovesScore);
     List.DeleteAll(Search.Stack.PickBadCaptureMoves);
@@ -10430,7 +10430,7 @@ Define InitEngine (warp=true)
     List.DeleteAll(OpeningMovesMapHash);
     List.DeleteAll(OpeningMovesMapMove);
     List.DeleteAll(NumBookMapSegments);
-    Call //("Book map of both colors: per color a start index and a length in NumBookMapSegments");
+    Call //("Book map for both colors");
     InitEngine.BookIsPlayerBlack = 0;
     Repeat (2)
     {
@@ -10451,7 +10451,7 @@ Define InitEngine (warp=true)
 
 Define InitGame (warp=true)
 {
-    Call //("Stamp lists: indexed by move code * 10 + 1 (largest move code 6464)");
+    Call //("Stamp lists");
     List.DeleteAll(CalcMovesStamp);
     Repeat (64700)
     {
@@ -10464,7 +10464,7 @@ Define InitGame (warp=true)
     }
     Glob.GenerateMoves.ListStamp = 0;
     Glob.Search.Ply1EvalStamp = 0;
-    Call //("Material table: indexed by (material key mod 4093) + 1, 4093 being prime");
+    Call //("Material table");
     InitGame.MaterialTableSize = 4093;
     List.DeleteAll(ImbalanceTable.Keys);
     Repeat (InitGame.MaterialTableSize)
@@ -10533,7 +10533,7 @@ Define InitGame (warp=true)
     Glob.UI.PrevProgressUpdate = 0;
     Glob.Eval.InitMaterialKey<Nullable> = Const.Null;
     Call FillBoard;
-    Call //("History table sizes: one block per side in each table; the index formulas are in GetStats and UpdateStats");
+    Call //("History table sizes");
     InitGame.MainHistorySideSize = 4200;
     InitGame.CorrectionHistorySideSize = Const.CorrectionHistory.SideSize;
     InitGame.CorrectionHistorySize = (2 * InitGame.CorrectionHistorySideSize);
@@ -10541,13 +10541,13 @@ Define InitGame (warp=true)
     InitGame.ContHistorySize = (2 * InitGame.ContHistorySideSize);
     InitGame.CorrContSideSize = (804 * 804);
     InitGame.CorrContSize = (2 * InitGame.CorrContSideSize);
-    Call //("Main history: 4 threat states (from / to square attacked) of 2 sides * 4200 entries");
+    Call //("Main history");
     List.DeleteItem(HistoryMoveScores, all);
     Repeat ((4 * (2 * InitGame.MainHistorySideSize)))
     {
         List.Add(HistoryMoveScores, 0);
     }
-    Call //("Capture history: (attacker type * 384 + victim type * 64 + square) + 2304 for the second side, at most 4608 entries");
+    Call //("Capture history");
     List.DeleteAll(HistoryCaptureScores);
     Repeat (4700)
     {
@@ -10689,8 +10689,8 @@ Define InitGame (warp=true)
             List.Add(CorrectionHistoryMajorKey, 0);
         }
     }
-    Call //("Continuation tables exist on TurboWarp only (Scratch 3 list limit): empty there");
-    Call //("Correction history by earlier moves: 2 blocks of 804 * 804, index = block + 804 * (piece * 64 + square of move 1 back) + (piece * 64 + square of move 2 or 4 back) + 1, piece 0 .. 11");
+    Call //("Continuation history on TurboWarp only (Scratch 3 list limit)");
+    Call //("Correction history by earlier moves");
     If (List.Length(CorrectionHistoryContinuation) == InitGame.CorrContSize)
     {
         InitGame.ListIdx = 1;
@@ -10716,7 +10716,7 @@ Define InitGame (warp=true)
     {
         List.Add(HistoryCounterMoves, 0);
     }
-    Call //("Continuation history: 2 blocks of 388 * 389, index = block + 389 * (piece * 64 + square of the earlier move) + (piece * 64 + square of this move) - 388, piece 0 .. 5");
+    Call //("Continuation history");
     If (List.Length(HistoryContinuation) == InitGame.ContHistorySize)
     {
         InitGame.ListIdx = 1;
@@ -10829,7 +10829,7 @@ Define InitGame (warp=true)
 Define InitHashLookup (warp=true)
 {
     List.DeleteItem(PositionPieceHashLookup, all);
-    Call //("Piece-square hash values of 46 bits: high 31 bits from Seed = Seed * 40014 % 2147483563, low 15 bits from Seed2 = Seed2 * 40692 % 2147483399 (two independent generators); index = (piece index - 1) * 64 + square, + 6 * 64 for opponent pieces");
+    Call //("Zobrist hash values per piece and square");
     InitHashLookup.Seed = 1070372;
     InitHashLookup.Seed2 = 2870001;
     Repeat ((2 * (6 * 64)))
@@ -10865,7 +10865,7 @@ Define InitHashLookup (warp=true)
 
 Define InitImbalanceLookup (warp=true)
 {
-    Call //("Imbalance weights of piece pairs: 6 * 6 tables, index (piece type - 1) * 6 + other piece type; middlegame, then endgame; own pieces, then opposing pieces");
+    Call //("Imbalance weights");
     List.DeleteAll(ImbalanceOur);
     List.DeleteAll(ImbalanceTheir);
     Call LoadList("1419, 0, 0, 0, 0, 0, 101, 37, 0, 0, 0, 0, 57, 249, -49, 0, 0, 0, 0, 118, 10, 0, 0, 0, -63, -5, 100, 132, -246, 0, -210, 37, 147, 161, -158, -9")("ImbalanceOur");
@@ -10878,7 +10878,7 @@ Define InitImbalanceLookup (warp=true)
 
 Define InitKingCheckSquares (warp=true)
 {
-    Call //("KingCheckSquares: for each king square the squares from which a queen or a knight attacks it, at most 40 per king; the count is in KingCheckSquaresCount");
+    Call //("Check squares per king square");
     InitKingCheckSquares.MaxPerKing = 40;
     List.DeleteAll(KingCheckSquares);
     List.DeleteAll(KingCheckSquaresCount);
@@ -10911,7 +10911,7 @@ Define InitKingCheckSquares (warp=true)
 
 Define InitKingSafety (warp=true)
 {
-    Call //("PawnStorm and PawnShelter: index (file - 1) * 8 + rank; BlockedStorm: by rank; KingOnFile: by 2 * (no own pawn on the king file) + (no enemy pawn) + 1; KingFlankStart / KingFlankWidth: by king file");
+    Call //("Pawn storm, pawn shelter and king flank tables");
     List.DeleteItem(PawnStorm, all);
     Call LoadList("47, -140, -85, 45, 29, 23, 26, 0, 21, -8, 64, 19, 13, -8, 7, 0, -4, 31, 85, 17, -2, -10, -5, 0, -13, -9, 53, 5, 1, -6, -12, 0, -13, -9, 53, 5, 1, -6, -12, 0, -4, 31, 85, 17, -2, -10, -5, 0, 21, -8, 64, 19, 13, -8, 7, 0, 47, -140, -85, 45, 29, 23, 26, 0")("PawnStorm");
     List.DeleteAll(PinnedSquareDirection);
@@ -10979,12 +10979,12 @@ Define InitKingSafety (warp=true)
     List.Add(BishopPawnsEg, 3);
     List.Add(BishopPawnsMg, 1);
     List.Add(BishopPawnsEg, 3);
-    Call //("Mate drive: PushToEdges by square of the king being driven, PushClose by distance between the kings");
+    Call //("Mate drive tables");
     List.DeleteAll(PushToEdges);
     Call LoadList("50, 45, 40, 35, 35, 40, 45, 50, 45, 35, 30, 25, 25, 30, 35, 45, 40, 30, 20, 15, 15, 20, 30, 40, 35, 25, 15, 10, 10, 15, 25, 35, 35, 25, 15, 10, 10, 15, 25, 35, 40, 30, 20, 15, 15, 20, 30, 40, 45, 35, 30, 25, 25, 30, 35, 45, 50, 45, 40, 35, 35, 40, 45, 50")("PushToEdges");
     List.DeleteAll(PushClose);
     Call LoadList("0, 50, 40, 30, 20, 10, 5")("PushClose");
-    Call //("King and pawn against king: KPKBitbase holds one bit per position, 32 per item (item = index / 32 + 1, bit = index mod 32); KPKPow2 = 2^0 .. 2^31");
+    Call //("KPK bitbase");
     List.DeleteAll(KPKBitbase);
     Call Base32ToDec(Glob.KPKBitbase.Base32)(0)(256)("KPKBitbase");
     List.DeleteAll(KPKPow2);
@@ -10997,7 +10997,7 @@ Define InitKingSafety (warp=true)
     Call LoadList("0, 0, 32, -1, -6, -3, -5")("BlockedStorm");
     List.DeleteItem(PawnShelter, all);
     Call LoadList("-1, 42, 47, 26, 19, 11, 12, 0, -27, 32, 16, -27, -15, -5, -30, 0, -5, 37, 9, -3, 13, 4, -23, 0, -20, -5, -13, -29, -21, -33, -81, 0, -20, -5, -13, -29, -21, -33, -81, 0, -5, 37, 9, -3, 13, 4, -23, 0, -27, 32, 16, -27, -15, -5, -30, 0, -1, 42, 47, 26, 19, 11, 12, 0")("PawnShelter");
-    Call //("Passed pawns and attack weights: pairs of middlegame and endgame value; connected pawn bonus by rank");
+    Call //("Passed pawns, attack weights, connected pawns");
     List.DeleteItem(PawnPassedFilePenalty, all);
     Call LoadList("0, 0, 6, 4, 13, 8, 19, 12, 19, 12, 13, 8, 6, 4, 0, 0")("PawnPassedFilePenalty");
     List.DeleteItem(PawnPassedRankBonus, all);
@@ -11010,7 +11010,7 @@ Define InitKingSafety (warp=true)
     Call LoadList("1, 22, 18, 35, 22, 29, 0, 19, 30, 19, 0, 0")("RookAttackWeight");
     List.DeleteAll(KingOnFile);
     Call LoadList("-9, -3, 0, 2")("KingOnFile");
-    Call //("KingRings: 10 slots per king square, the 8 squares around the king in a 3 * 3 block that stays on the board, -1 = unused");
+    Call //("King ring lookup table");
     List.DeleteAll(EvalKingRing);
     Repeat ((64 * 64))
     {
@@ -11081,7 +11081,7 @@ Define InitKingSafety (warp=true)
 
 Define InitMobilityBonusLookup (warp=true)
 {
-    Call //("Mobility bonus by number of reachable squares: pairs of middlegame and endgame value");
+    Call //("Mobility bonus");
     List.DeleteItem(QueenMobilityBonus, all);
     List.DeleteItem(BishopMobilityBonus, all);
     List.DeleteItem(RookMobilityBonus, all);
@@ -11094,7 +11094,7 @@ Define InitMobilityBonusLookup (warp=true)
 
 Define InitMoveLookup (warp=true)
 {
-    Call //("Move offsets as (file delta, rank delta) pairs: knight, king, then the straight and diagonal ray directions");
+    Call //("Move offsets: knight, king, straight and diagonal rays");
     List.DeleteItem(KnightMoveOffsets, all);
     List.DeleteItem(KingMoveOffsets, all);
     List.Add(KnightMoveOffsets, -2);
@@ -11151,7 +11151,7 @@ Define InitMoveLookup (warp=true)
     List.Add(MoveLookupOffsetsCross, 1);
     List.Add(MoveLookupOffsetsCross, -1);
     List.Add(MoveLookupOffsetsCross, -1);
-    Call //("Old ray tables MoveLookupStraight / MoveLookupCross: per square 4 rays * 8 slots, target squares then -1");
+    Call //("Ray lookup tables");
     InitMoveLookup.PairSourceIdx = 1;
     Repeat (64)
     {
@@ -11199,7 +11199,7 @@ Define InitMoveLookup (warp=true)
         }
         InitMoveLookup.PairSourceIdx += 1;
     }
-    Call //("Old jump tables MoveLookupKing / MoveLookupKnight: 8 slots per square, target squares then -1");
+    Call //("King and knight lookup tables");
     InitMoveLookup.PairSourceIdx = 1;
     Repeat (64)
     {
@@ -11233,7 +11233,7 @@ Define InitMoveLookup (warp=true)
         }
         InitMoveLookup.PairSourceIdx += 1;
     }
-    Call //("MoveToZeroPadStr[move + 1] = move code as 4-digit text with leading zeros; MovePathDelta / MovePathStepInc[from * 100 + to] = number of steps and step size on a straight or diagonal line");
+    Call //("Move-to-string and move path lookup tables");
     List.DeleteItem(MoveToZeroPadStr, all);
     List.DeleteItem(MovePathDelta, all);
     List.DeleteItem(MovePathStepInc, all);
@@ -11296,10 +11296,10 @@ Define InitMoveLookup (warp=true)
         }
         InitMoveLookup.PairSourceIdx += 1;
     }
-    Call //("Target tables of the move generator. RayTgt = target squares in groups; RayNext[i] = where to continue when the target at i is occupied: for a ray the first index after that ray, for jumps and pawn captures simply i + 1");
-    Call //("RayStart[(square - 1) * Const.RayGroup.PerSquare + group] = first RayTgt index of the 4 straight rays (group 1) or the 4 diagonal rays (group 2) of a square; the entry after it is the end of the group");
-    Call //("LkStart[(square - 1) * Const.LkGroup.PerSquare + group] = the same for 1 knight jumps, 2 king steps, 3 own pawn captures, 4 opponent pawn captures");
-    Call //("The ray loop reads the old tables MoveLookupStraight / MoveLookupCross: 32 slots per square = 4 rays x 8 slots, -1 ends a ray");
+    Call //("Init move generator target tables");
+    Call //("Start index per square for straight and diagonal rays");
+    Call //("Start index per square for knight, king and pawn captures");
+    Call //("Copy rays of one square");
     Const.RayGroup.PerSquare = 2;
     Const.RayGroup.Straight = 1;
     Const.RayGroup.Diagonal = 2;
@@ -11373,7 +11373,7 @@ Define InitMoveLookup (warp=true)
 
 Define InitMoveLookup.AddJumps(string SquareIdx)(string IsKing) (warp=true)
 {
-    Call //("Copies the knight or king targets of one square from the old move table (8 slots per square, -1 ends the list)");
+    Call //("Copy knight or king targets of one square");
     InitMoveLookup.AddJumps.SlotBase = ((SquareIdx - 1) * 8);
     InitMoveLookup.AddJumps.Step = 1;
     InitMoveLookup.AddJumps.ListEnded = 0;
@@ -11402,7 +11402,7 @@ Define InitMoveLookup.AddJumps(string SquareIdx)(string IsKing) (warp=true)
 
 Define InitMoveLookup.AddPawnAttacks(string SquareIdx)(string LeftDelta)(string RightDelta) (warp=true)
 {
-    Call //("Adds the two capture targets of a pawn on SquareIdx (LeftDelta toward file a, RightDelta toward file h) if they are on the board");
+    Call //("Add pawn capture targets of one square");
     InitMoveLookup.AddPawnAttacks.File = (IdxToFile[SquareIdx] + 0);
     InitMoveLookup.AddPawnAttacks.LeftTargetIdx = (SquareIdx + LeftDelta);
     InitMoveLookup.AddPawnAttacks.RightTargetIdx = (SquareIdx + RightDelta);
@@ -11420,8 +11420,8 @@ Define InitMoveLookup.AddPawnAttacks(string SquareIdx)(string LeftDelta)(string 
 
 Define InitMovePosition (warp=true)
 {
-    Call //("Move key = piece type * 10000 + from * 100 + to; square 0 stands for off the board, so keys with from or to 0 hold the change when a piece appears or disappears");
-    Call //("MovePosLookupMg / Eg / Legal: own moves at the key, opponent moves at the key + Const.MovePosLookupPlayerBaseIdx; values are the change of the piece-square score; MoveHashLookup: opponent at the key, own at the key + 60000");
+    Call //("Move key, square 0 => piece appears or disappears");
+    Call //("Move-to-eval and move-to-hash lookup tables");
     List.DeleteAll(MovePositionLookupMg);
     List.DeleteAll(MovePositionLookupEg);
     List.DeleteAll(MoveHashDelta);
@@ -11456,7 +11456,7 @@ Define InitMovePosition (warp=true)
     Repeat (List.Length(Pieces))
     {
         InitMovePosition.SourcePiece = Pieces[InitMovePosition.PieceListIdx];
-        Call //("SlidingKind: 0 = not a slider, 1 = bishop (diagonals), 2 = rook (straight lines), 3 = queen (both)");
+        Call //("Slider kinds");
         InitMovePosition.SlidingKind = 0;
         If (abs(InitMovePosition.SourcePiece) == GoK_EngineBishop)
         {
@@ -11611,7 +11611,7 @@ Define InitMovePosition (warp=true)
 
 Define InitPawnAttackTarget (warp=true)
 {
-    Call //("PawnAtckTgt: per side (own first) and square 2 entries, the capture target squares of a pawn (0 = none; a second entry only when the first is used)");
+    Call //("Pawn capture targets");
     List.DeleteAll(PawnAttackTarget);
     CalcEvalAttacks.Stamp = 0;
     List.DeleteAll(EvalKingRingOpen);
@@ -11668,7 +11668,7 @@ Define InitPawnAttackTarget (warp=true)
 
 Define InitPieceSquareTables (warp=true)
 {
-    Call //("Piece-square tables: 64 entries per piece type and phase, one per square (8 per rank), for the own side; the opponent reads them rank-flipped");
+    Call //("Piece-square tables");
     List.DeleteItem(PawnPieceSquare, all);
     Call LoadList("0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 5, 9, 8, 10, 4, -1, -4, -7, 5, 7, 15, 11, 3, -10, -1, -10, 4, 9, 19, 8, 1, -2, 5, -2, -5, 1, 5, 0, -6, 2, 1, -5, -3, 11, -4, -2, -7, -5, -3, 3, -1, -5, 2, -7, 5, -4, 0, 0, 0, 0, 0, 0, 0, 0")("PawnPieceSquare");
     List.DeleteItem(PawnPieceSquareEndgame, all);
@@ -11697,7 +11697,7 @@ Define InitPieceSquareTables (warp=true)
 
 Define InitRepetitionMoves (warp=true)
 {
-    Call //("Cuckoo hash table of all reversible moves: finds a repetition one move before it happens");
+    Call //("Cuckoo hash table of reversible moves, for upcoming repetition detection");
     List.DeleteAll(RepetitionMoveKeys);
     List.DeleteAll(RepetitionMoves);
     Repeat (8192)
@@ -11705,7 +11705,7 @@ Define InitRepetitionMoves (warp=true)
         List.Add(RepetitionMoveKeys, 0);
         List.Add(RepetitionMoves, 0);
     }
-    Call //("Kind 1 .. 5 = knight, bishop, rook, queen, king, each side; a key has two slots, key % 8192 and floor(key / 65536) % 8192, and an insert moves the displaced entry to its other slot");
+    Call //("Insert into cuckoo table");
     InitRepetitionMoves.Counter = 1;
     Repeat (10)
     {
@@ -11822,7 +11822,7 @@ Define InitRepetitionMoves (warp=true)
 
 Define InitSEELists (warp=true)
 {
-    Call //("SEE exchange steps: item 1 = the move, then at most one step per other piece on the board");
+    Call //("SEE exchange steps");
     List.DeleteAll(SEE.StepSourceIdx);
     List.DeleteAll(SEE.StepPiece);
     Repeat (64)
@@ -12122,7 +12122,7 @@ Define InitTestSuite (warp=true)
     Call AddTestCase("6k1/5p1p/6p1/8/6P1/5P1P/6K1/8 w - - 0 1")("Kg2f2")("f3f4")("g4g5")("Kg2g3")("Kg2f1");
     Call AddTestCase("8/8/8/8/8/4k3/4p3/4K1R1 w - - 0 1")("Rg1g5")("Rg1h1")("Rg1g4")("Rg1g6")("Rg1g3");
     Call AddTestCase("8/8/p1p5/P1P5/8/8/8/k1K5 w - - 0 1")("Kc1c2")("Kc1d1")("")("")("");
-    Call //("Unit tests: book exits 2599 (+1 after exit), known weak positions; index in unit_tests_index_2602.txt");
+    Call //("Unit tests: book exits and known weak positions");
     Call AddTestCase("1rb3k1/2p1qpPp/p2pr3/Pp1Qn3/4Pb2/1BP2NPP/1P3P2/RN3RK1 w - - 1 18")("Nf3xe5")("")("")("")("");
     Call AddTestCase("r2r2k1/p2b1pp1/1q2p2p/2b1P3/3pN3/8/PPPQ1PPP/R1B2RK1 w - - 2 16")("Qd2d3")("")("")("")("");
     Call AddTestCase("r3kb1r/1pp2pp1/p1p1n3/4q3/4P3/5QP1/PPPN1P2/R1B1R1K1 w kq - 0 15")("Nd2b3")("Qf3f5")("Qf3g4")("c2c3")("");
@@ -13124,13 +13124,13 @@ Define InitTestSuite (warp=true)
     Call AddTestCase("r2qkb1r/1pp2ppp/p1p2n2/4p3/4P3/5Q1P/PPPP1PP1/RNB2RK1 w kq - 1 8")("a2a4")("d2d3")("a2a3")("Qf3b3")("Nb1c3");
     Call AddTestCase("r1bqk1nr/pp1pppbp/2n3p1/8/2BNP3/8/PPP2PPP/RNBQK2R w KQkq - 2 6")("Nd4xc6")("Bc1e3")("")("")("");
     Call AddTestCase("r3kb2/1pp2p2/p1p1n1p1/4N3/rP2PP2/2P3P1/P7/R1B1R1K1 w q - 1 23")("Ne5d3")("")("")("")("");
-    Call //("Unit tests: GoK mistakes after the book in the 2605 games vs Black Crow (games 1, 8, 9)");
+    Call //("Unit tests: mistakes in games vs Black Crow");
     Call AddTestCase("1rb5/2p1qpkp/p2p2r1/Pp2n3/4Pb2/1BP2NPP/1P1N1PK1/R2Q1R2 b - - 1 20")("Ne5d3")("")("")("")("");
     Call AddTestCase("rnbq1rk1/p4ppp/4pn2/8/2BP4/4PN2/3N1PPP/R2QK2R w KQ - 1 12")("Qd1a4")("Bc4b5")("O-O")("Qd1e2")("Bc4d3");
     Call AddTestCase("rn1q1rk1/pb3ppp/4pn2/4N3/2BP4/4P3/3N1PPP/R2QK2R w KQ - 3 13")("O-O")("")("")("")("");
     Call AddTestCase("rn1q1rk1/p4ppp/4pn2/3bN3/2BP4/4P3/3N1P1P/1R1QK1R1 w - - 2 15")("Bc4d3")("Bc4xd5")("Bc4b5")("")("");
     Call AddTestCase("r3r1k1/ppqn1pp1/2pb1np1/3p2B1/3P2P1/2NQ1N1P/PPP2PK1/R3R3 w - - 6 15")("Re1xe8")("Bg5d2")("a2a4")("Bg5h4")("Ra1b1");
-    Call //("Unit tests: GoK mistakes after the book in the 2605 games vs Black Crow (games 7-23) and failed replies to good alternatives in the new lines");
+    Call //("Unit tests: mistakes in games vs Black Crow, part 2");
     Call AddTestCase("rn1q1rk1/p1p2ppp/1p2p3/6n1/1PQ5/P2PPP2/4BP1P/R1B1K2R b KQ - 0 13")("Qd8f6")("")("")("")("");
     Call AddTestCase("2rr2k1/1b2bpp1/pn2pq1p/1p1p4/3P4/P1N1PN2/1P2QPPP/R1R2BK1 b - - 7 18")("Nb6c4")("Rd8d7")("")("")("");
     Call AddTestCase("r2q1rk1/pbp2pp1/1p1p1n1p/4n3/2P1P3/2PP2B1/P1N1B1PP/R2Q1RK1 b - - 2 13")("Ne5g6")("Nf6d7")("")("")("");
@@ -13149,7 +13149,7 @@ Define InitTestSuite (warp=true)
     Call AddTestCase("r1bq1rk1/ppp1b1pp/2n5/3p1p2/3Pn3/3B1N2/PPPN1PPP/R1BQR1K1 w - - 0 10")("c2c4")("")("")("")("");
     Call AddTestCase("r2q1rk1/3n1ppp/4p3/p2nN3/3P4/1Q2P3/3N1PPP/R1R3K1 w - - 0 17")("Ne5c6")("Ne5c4")("")("")("");
     Call AddTestCase("r4rk1/p1pnq1pp/1p2p3/4np1P/1P5Q/P2PP3/4BP2/1RB2K1R b - - 1 19")("Qe7d6")("Nd7f6")("")("")("");
-    Call //("Unit tests: GoK mistakes in the 2605 games vs Black Crow (games 24-29) and failed replies to good alternatives in the new lines");
+    Call //("Unit tests: mistakes in games vs Black Crow, part 3");
     Call AddTestCase("r5k1/pp3ppp/2n5/3Bpb2/N1P5/1P2P1P1/P3P2P/R5K1 b - - 0 22")("Ra8c8")("Ra8b8")("")("")("");
     Call AddTestCase("rn1qkb1r/ppp2ppp/4p3/3nPb2/2BP4/1Q6/PP3PPP/RNB1K1NR w KQkq - 0 7")("Qb3xb7")("")("")("")("");
     Call AddTestCase("1r4k1/6pp/p2r1q2/1p1Pnp2/2pR4/2Q3PP/PP2RPBK/8 b - - 5 26")("Rb8d8")("Rb8e8")("")("")("");
@@ -13170,7 +13170,7 @@ Define InitTestSuite (warp=true)
     Call AddTestCase("1r3rk1/p4ppp/1np1b3/3p4/1qpPP3/1PN3P1/P1Q2PBP/R2R2K1 b - - 2 17")("d5xe4")("c4xb3")("h7h6")("Rf8e8")("Rf8c8");
     Call AddTestCase("2r1qrk1/p2nbpp1/bpp1pn1p/3pB3/1PPP4/5NPB/P1QNPP1P/1R1R2K1 b - - 0 16")("Nd7xe5")("c6c5")("")("")("");
     Call AddTestCase("r1bqr1k1/ppp1bppp/3p4/4P3/2PQ1B2/2PB4/P4PPP/R4RK1 w - - 2 13")("Rf1e1")("Rf1d1")("")("")("");
-    Call //("Unit tests: GoK mistakes and failed replies in the capped 2608 games vs White Dove and W3 NNUE that the book does not answer");
+    Call //("Unit tests: mistakes in games vs White Dove and W3 NNUE");
     Call AddTestCase("r1bqk2r/pp1pbppp/2n1pn2/8/2P2B2/1NN3P1/PP2PP1P/R2QKB1R b KQkq - 4 8")("O-O")("d7d6")("d7d5")("a7a5")("");
     Call AddTestCase("r1bq1rk1/pp1pbppp/2n1pn2/8/2P2B2/1NN3P1/PP2PPBP/R2QK2R b KQ - 6 9")("d7d6")("h7h6")("a7a5")("d7d5")("");
     Call AddTestCase("r1bq1rk1/pppn1pp1/3bp2p/8/3P2P1/2PB1N2/P3QP1P/1RB2RK1 b - - 0 12")("e6e5")("")("")("")("");
@@ -13406,7 +13406,7 @@ Define InitUI (warp=false)
 
 Define IsCastlingPathSafe(string Move)(string Ply) (warp=true)
 {
-    Call //("Castling only when the king's start, passed and target squares are unattacked (FirstIdx = the lowest of the three); computes the attack tables of the ply if needed");
+    Call //("Castling only when king path is not attacked");
     Ret.IsCastlingPathSafe.IsSafe = 1;
     If (floor((Move / 100)) == 0)
     {
@@ -13450,7 +13450,7 @@ Define IsCastlingPathSafe(string Move)(string Ply) (warp=true)
 
 Define IsChecked(string CheckingPly) (warp=true)
 {
-    Call //("Is the king of the other side attacked by the side to move at CheckingPly (adjacent kings count as check)? Scans from the king square: knight and pawn lookup groups, then straight and diagonal rays (Group 1 .. 4); CheckedByIdx = the lowest square of a checking piece");
+    Call //("Check detection: is the king of the other side attacked by the side to move");
     Ret.IsChecked.IsChecked = 0;
     If (ChebyshevDistance[((Glob.Board.EngineKingIdx * 100) + Glob.Board.PlayerKingIdx)] < 2)
     {
@@ -13547,7 +13547,7 @@ Define IsCheckingPiece(string Idx) (warp=true)
 
 Define IsCheckingPieceDiscovery(string SourceIdx)(string Ply) (warp=true)
 {
-    Call //("Discovered check by the move from SrcIdx: a queen of the moving side there would see the enemy king (quick line test), then the attack tables decide");
+    Call //("Fast discovered check detection for current move");
     IsCheckingPieceDiscovery.IsEngine = Search.Stack.PlyIsEngine[Ply];
     Call IsCheckingPieceImpl(SourceIdx)((GoK_EngineQueen * ((IsCheckingPieceDiscovery.IsEngine * 2) - 1)));
     Ret.IsCheckingPieceDiscovery.IsChecking = Ret.IsCheckingPieceImpl.IsChecking;
@@ -13587,7 +13587,7 @@ Define IsCheckingPieceImpl(string Idx)(string Piece) (warp=true)
 
 Define IsDrawByMaterial (warp=true)
 {
-    Call //("Insufficient material: nothing but the kings and at most one minor piece");
+    Call //("Draw-by-material: kings and at most one minor piece");
     IsDrawByMaterial.KnightCount = 0;
     IsDrawByMaterial.BishopsOdd = 0;
     IsDrawByMaterial.BishopsEven = 0;
@@ -13636,7 +13636,7 @@ Define IsDrawByMaterial (warp=true)
 
 Define IsDrawByStalemate(string Ply) (warp=true)
 {
-    Call //("Stalemate: the side to move is not in check and has no legal move");
+    Call //("Stalemate detection");
     Call CalcAttacked((Ply + 1));
     If (Ret.CalcAttacked.IsChecked == 1)
     {
@@ -13705,7 +13705,7 @@ Define IsEngineCheckMate (warp=true)
 
 Define IsEngineValidMove(string Move) (warp=true)
 {
-    Call //("Legal move: in the generated move list and not leaving the own king in check");
+    Call //("Legal move?");
     Ret.IsEngineValidMove.IsValid = 0;
     If (Not ((Move == 0)))
     {
@@ -13765,7 +13765,7 @@ Define IsEnPassantLegal (warp=true)
 
 Define IsLosingCapture(string Ply)(string Move)(string AttackerPiece)(string VictimPiece) (warp=true)
 {
-    Call //("Losing capture: SEE below (72 - capture score / 4) * 114 / 97, capture score = the good-capture score of MoveScore without its base score");
+    Call //("Losing capture according to SEE");
     Ret.IsLosingCapture.IsLosing = 0;
     If (Not ((Glob.Config.IsScratch3 == 1)))
     {
@@ -13827,7 +13827,7 @@ Define IsLowerCase(string Char) (warp=true)
 
 Define IsMoveLegalFast(string Ply) (warp=true)
 {
-    Call //("IsLegal = 1 means illegal: the move applied at Ply leaves its own king in check. Outside check, a non-king move that is no en passant is illegal only when it moves a pinned piece (PrepareCheckInfo) off its pin line");
+    Call //("Fast legality check via pinned pieces. Note: IsLegal = 1 means illegal");
     IsMoveLegalFast.Move = Search.Stack.AppliedMove<Nullable>[Ply];
     IsMoveLegalFast.SourceIdx = floor((IsMoveLegalFast.Move / 100));
     IsMoveLegalFast.MoveWhole = floor(IsMoveLegalFast.Move);
@@ -13858,7 +13858,7 @@ Define IsMoveLegalFast(string Ply) (warp=true)
 
 Define IsMovePicked(string Ply)(string Move)(string ScanCount) (warp=true)
 {
-    Call //("Is Move among the first ScanCount moves already picked at this ply? Also returns the score it was picked with");
+    Call //("Move already picked at this ply?");
     Ret.IsMovePicked.Picked = 0;
     IsMovePicked.Idx = ((Ply - 1) * Const.MaxMovesPerGeneration);
     Repeat (ScanCount)
@@ -13941,7 +13941,7 @@ Define IsPlayerCheckMate (warp=true)
 
 Define IsQuiescentCheckCondition(string Ply) (warp=true)
 {
-    Call //("Quiet checking moves in quiescence: generated at its first ply only, and not on Scratch 3");
+    Call //("Quiet checks only on first quiescence ply, not on Scratch 3");
     Ret.IsQuiescentCheckCondition.IsTrue = 0;
     If ((Glob.Config.IsScratch3 + 0) == 0)
     {
@@ -13954,7 +13954,7 @@ Define IsQuiescentCheckCondition(string Ply) (warp=true)
 
 Define IsQuietMove(string Move) (warp=true)
 {
-    Call //("Quiet: castling, or a move without capture and promotion (a pawn changing file is an en passant capture)");
+    Call //("Quiet move: castling, or no capture and no promotion");
     Ret.IsQuietMove.IsQuiet = 0;
     If (Move == 0)
     {
@@ -13987,7 +13987,7 @@ Define IsQuietMove(string Move) (warp=true)
 
 Define IsReachableForAttack(string Piece)(string SourceIdx)(string TargetIdx) (warp=true)
 {
-    Call //("Can Piece on SrcIdx attack TgtIdx? The piece's move pattern must allow it (MovePosLookupLegal), a pawn only diagonally, a rook / bishop / queen only over empty squares");
+    Call //("Can piece attack target square?");
     IsReachableForAttack.Piece = (Piece + 0);
     IsReachableForAttack.SourceIdx = (SourceIdx + 0);
     IsReachableForAttack.TargetIdx = (TargetIdx + 0);
@@ -14031,7 +14031,7 @@ Define IsReachableForAttack(string Piece)(string SourceIdx)(string TargetIdx) (w
 
 Define KingShelter(string KingIdx)(bool IsEngine)(string ShelterFactor) (warp=true)
 {
-    Call //("Pawn shelter and pawn storm of a king on KingIdx over the three files around it (centre file clamped to b-g), with the king-on-open-file penalty; IsEngine = king of the Engine side; Score middlegame, ScoreEg endgame");
+    Call //("Pawn shelter and pawn storm");
     KingShelter.KingRank = (IdxToRank[(KingIdx + 0)] + 0);
     KingShelter.KingFile = (IdxToFile[(KingIdx + 0)] + 0);
     Ret.KingShelter.Eval = 2;
@@ -14164,7 +14164,7 @@ Define KingShelter(string KingIdx)(bool IsEngine)(string ShelterFactor) (warp=tr
 
 Define LoadInternalBoard (warp=true)
 {
-    Call //("Engine board from the shown board GoK_Board: when the player has Black, ranks flipped and piece signs negated");
+    Call //("Copy UI board to engine board, mirrored when player is Black");
     LoadInternalBoard.SquareIdx = 1;
     Repeat (64)
     {
@@ -14182,7 +14182,7 @@ Define LoadInternalBoard (warp=true)
 
 Define LoadList(string Data)(string ListName) (warp=true)
 {
-    Call //("Appends the numbers of the comma-separated text Data to the list named ListName");
+    Call //("Append comma-separated numbers to list");
     LoadList.CharIdx = 1;
     LoadList.Token = "";
     LoadList.DataLength = Variable.Length(Data);
@@ -14831,7 +14831,7 @@ Define OnProgressChanged(string Progress) (warp=false)
 
 Define OnRestart (warp=true)
 {
-    Call //("Start values of global state, and of constants that are read before InitBoard sets up the rest");
+    Call //("Initialize global state");
     Const.Null = 999999999;
     Glob.Search.IsTimeout = 1;
     Glob.Stats.TTStoreCount = 0;
@@ -15013,7 +15013,7 @@ Define PerftPrepareNode(string PerftPreparePly)(string PerftPrepareStaged) (warp
 
 Define PerftValidateCheck(string ValPly) (warp=true)
 {
-    Call //("Perft self-test: the fast check detection (moved piece, discovered check) must agree with IsChecked; logs the first 25 mismatches");
+    Call //("Validate fast check detection against ground truth");
     PerftValidateCheck.SourceIdx = floor((Search.Stack.AppliedMove<Nullable>[ValPly] / 100));
     PerftValidateCheck.TargetIdx = floor((Search.Stack.AppliedMove<Nullable>[ValPly] % 100));
     PerftValidateCheck.FastResult = 0;
@@ -15056,7 +15056,7 @@ Define PickMove(string Ply)(bool Quiescence)(string Horizon) (warp=true)
     {
         Call Profiler.TimeByHorizon(Const.ProfilerTime.PickMoveBaseIdx)(PickMove.Ply)(-1);
     }
-    Call //("Staged move picking: 1 hash move, 2-3 good captures, 4-5 killer and counter moves, 6-7 all remaining moves, 8 done; phase 7 (most calls) goes straight to picking");
+    Call //("Staged move-generator implementation");
     PickMove.Phase = Search.Stack.PickPhase[PickMove.Ply];
     If ((PickMove.Phase + 0) == (Const.PickPhase7PickRemaining + 0))
     {
@@ -15071,7 +15071,7 @@ Define PickMove(string Ply)(bool Quiescence)(string Horizon) (warp=true)
         }
         Stop(this script);
     }
-    Call //("Phase 1: the previous iteration's PV move while on its line (at the root the iteration's best move), else the hash move if legal here, in the main search and in quiescence alike");
+    Call //("Phase 1: PV move from previous iteration, otherwise hash move");
     If ((PickMove.Phase + 0) == (Const.PickPhase1HashMove + 0))
     {
         Call PickMove.HashMove(Quiescence)(PickMove.Ply);
@@ -15080,7 +15080,7 @@ Define PickMove(string Ply)(bool Quiescence)(string Horizon) (warp=true)
             Stop(this script);
         }
     }
-    Call //("Phases 2-3: captures, sorted by score; losing ones are set aside (at generation and when picked) for the end of phase 6; skipped in quiescence, in check and at plies below Const.PickCaptureStageMinPly");
+    Call //("Phase 2 + 3: Captures sorted by score, losing captures are set aside");
     If ((Search.Stack.PickPhase[PickMove.Ply] + 0) == (Const.PickPhase2GenerateCaptures + 0))
     {
         If ((Quiescence Or (PickMove.Ply < Const.PickCaptureStageMinPly)) Or (Search.Stack.CheckedState[PickMove.Ply] == 1))
@@ -15100,7 +15100,7 @@ Define PickMove(string Ply)(bool Quiescence)(string Horizon) (warp=true)
     {
         Call PickMove.Iterate(PickMove.Ply)(Const.PickPhase4GenerateRefutations);
     }
-    Call //("Phases 4-5: killer moves 1 and 2, then the counter move to the opponent's last move, each if quiet, legal here and not picked yet");
+    Call //("Phase 4 + 5: Killer moves and counter move");
     If ((Search.Stack.PickPhase[PickMove.Ply] + 0) == (Const.PickPhase4GenerateRefutations + 0))
     {
         Call CalcBoardAttackedOnDemand(PickMove.Ply)(((Search.Stack.Horizon[PickMove.Ply] < 2) Or Quiescence))((1 == 0))(99);
@@ -15128,7 +15128,7 @@ Define PickMove(string Ply)(bool Quiescence)(string Horizon) (warp=true)
     {
         Call PickMove.Iterate(PickMove.Ply)(Const.PickPhase6GenerateRemaining);
     }
-    Call //("Phase 6: generate the remaining moves (attack tables up to ply 4, at every ply when depth > 2); after a capture stage the quiet moves are sorted by score and the losing captures appended");
+    Call //("Phase 6: Full move generator for all moves not found yet");
     If ((Search.Stack.PickPhase[PickMove.Ply] + 0) == (Const.PickPhase6GenerateRemaining + 0))
     {
         PickMove.CapturesOnly = ((Quiescence And (Not ((Search.Stack.QsQuiets[PickMove.Ply] == 1)))) + 0);
@@ -15140,7 +15140,7 @@ Define PickMove(string Ply)(bool Quiescence)(string Horizon) (warp=true)
             Call PickMove.AppendBadCaptures(PickMove.Ply);
         }
         List.ReplaceItem(Search.Stack.MovesIdx, PickMove.Ply, 0);
-        Call //("Moves picked before phase 7: PickMove.Iterate checks a phase-7 move without promotion only against these");
+        Call //("Moves picked in earlier stages");
         Repeat Until (Not ((List.Length(Search.Stack.PickMove.PickedBeforeRemaining) < PickMove.Ply)))
         {
             List.Add(Search.Stack.PickMove.PickedBeforeRemaining, 0);
@@ -15148,7 +15148,7 @@ Define PickMove(string Ply)(bool Quiescence)(string Horizon) (warp=true)
         List.ReplaceItem(Search.Stack.PickMove.PickedBeforeRemaining, PickMove.Ply, Search.Stack.PickedPseudoLegalMovesCount[PickMove.Ply]);
         List.ReplaceItem(Search.Stack.PickPhase, PickMove.Ply, Const.PickPhase7PickRemaining);
     }
-    Call //("Phase 7: pick the remaining moves, skipping those picked in earlier phases");
+    Call //("Phase 7: Return remaining moves, skip those applied in earlier stages");
     If ((Search.Stack.PickPhase[PickMove.Ply] + 0) == (Const.PickPhase7PickRemaining + 0))
     {
         Call PickMove.Iterate(PickMove.Ply)(Const.PickPhase8Done);
@@ -15349,7 +15349,7 @@ Define PickMove.HashMove(bool Quiescence)(string InPly) (warp=true)
 Define PickMove.Iterate(string Ply)(string NextPhase) (warp=true)
 {
     PickMove.Iterate.Ply = (Ply + 0);
-    Call //("Next move of the ply's list not picked yet that passes the filters (losing capture in phase 3: set aside; unsafe castling path; late move pruning of quiet moves; in quiescence a capture of a lesser piece with SEE < -96; illegal): PickMoveRes = 1, else PickPhase = NextPhase");
+    Call //("Pick next move from list that passes all filters");
     PickMove.Iterate.Base = ((PickMove.Iterate.Ply - 1) * Const.MaxMovesPerGeneration);
     PickMove.Iterate.Phase = Search.Stack.PickPhase[PickMove.Iterate.Ply];
     PickMove.Iterate.IsQS = Search.Stack.Quiescence[PickMove.Iterate.Ply];
@@ -15435,7 +15435,7 @@ Define PickMove.Iterate(string Ply)(string NextPhase) (warp=true)
 
 Define PickMove.SortQuietsPartial(string Ply)(string MinScore) (warp=true)
 {
-    Call //("Moves scoring >= MinScore first, sorted by score (insertion sort), then the rest; the result is copied into the ply's move list");
+    Call //("Sort moves by score");
     PickMove.SortQuietsPartial.MoveCount = List.Length(CalcMovesMoveList);
     PickMove.SortQuietsPartial.SortedEndIdx = 1;
     PickMove.SortQuietsPartial.ScanIdx = 2;
@@ -15480,7 +15480,7 @@ Define PickMove.SortQuietsPartial(string Ply)(string MinScore) (warp=true)
 
 Define PickMove.StashBadCaptures(string Ply) (warp=true)
 {
-    Call //("The phase-2 list is sorted by score: the prefix scoring >= Const.PickGoodCaptureMinScore stays for phase 3, captures below it are set aside for the end of phase 6");
+    Call //("Good captures stay for phase 3, losing captures are set aside");
     PickMove.StashBadCaptures.BaseIdx = ((Ply - 1) * Const.MaxMovesPerGeneration);
     PickMove.StashBadCaptures.KeptCount = 0;
     PickMove.StashBadCaptures.StashCount = 0;
@@ -15513,7 +15513,7 @@ Define PickMove.StashBadCaptures(string Ply) (warp=true)
 
 Define PickMove.TryKillerOrCounterMove(string Move)(string Ply)(string Score) (warp=true)
 {
-    Call //("Adds a killer or counter move with Score if it is a quiet move of the side to move, legal in the move tables, not picked yet and generated by its piece here");
+    Call //("When killer or counter move is applicable, add to list");
     If (Move == 0)
     {
         Stop(this script);
@@ -15548,7 +15548,7 @@ Define PickMove.TryKillerOrCounterMove(string Move)(string Ply)(string Score) (w
 
 Define PrepareCheckInfo(string Ply) (warp=true)
 {
-    Call //("Pins: own piece between the own king and an enemy rook / bishop / queen on one ray; discovered-check candidates: own piece between the enemy king and an own slider (own = side to move). Ray group of a square = (square - 1) * 2 + 1 straight / 2 diagonal");
+    Call //("Pinned pieces and discovered-check candidates");
     PrepareCheckInfo.IsEngine = Search.Stack.PlyIsEngine[Ply];
     PrepareCheckInfo.PinnedCount = 0;
     PrepareCheckInfo.DiscoveryCandidateCount = 0;
@@ -15723,7 +15723,7 @@ Define PrepareEvalPieces(string Ply)(bool IsLazyEval) (warp=true)
             }
             PrepareEvalPieces.EvalPieceIdx += 1;
         }
-        Call //("Lazy evaluation: only the piece lists and pawn counts are needed, no attack tables");
+        Call //("Lazy evaluation => no attack tables required");
         PrepareEvalPieces.HasAttackTables = 0;
     }
     Else
@@ -15797,7 +15797,7 @@ Define PrepareEvalPieces(string Ply)(bool IsLazyEval) (warp=true)
             PrepareEvalPieces.Pin.KeepIdx += 1;
         }
         List.DeleteAll(EvalKingShieldKeep);
-        Call //("King blockers: walk the 8 rays from each king (directions 1-4 straight, 5-8 diagonal); the first piece is pinned (own piece) or a king shield (enemy piece) when an enemy slider of that direction stands behind it");
+        Call //("King blockers: pinned pieces and king shields");
         PrepareEvalPieces.Pin.Side = 1;
         Repeat (2)
         {
@@ -15902,7 +15902,7 @@ Define PrepareEvalPieces(string Ply)(bool IsLazyEval) (warp=true)
 
 Define PrepareEvasionMask(string Ply) (warp=true)
 {
-    Call //("Evasion squares for non-king moves in check: the square of the checking piece (the lowest one, see IsChecked) and the squares between it and the king");
+    Call //("Check evasion squares");
     PrepareEvasionMask.SquareIdx = 1;
     Repeat (64)
     {
@@ -15977,7 +15977,7 @@ Define PrepareKingRing(string InSign)(string InTheirKingSquareIdx)(string InThei
 
 Define PreparePawnTables(bool BuildPawnList) (warp=true)
 {
-    Call //("Per file: PawnCount[file] own, [file + 8] opponent pawns; PawnAdvancePerFile[file + Const.PawnAdvance.*] rearmost and foremost rank of each side's pawns, 0 = none");
+    Call //("Pawn counts and pawn advance per file");
     If BuildPawnList
     {
         List.DeleteAll(EvalPiecesIdx.Pawns);
@@ -16044,7 +16044,7 @@ Define PreparePawnTables(bool BuildPawnList) (warp=true)
 
 Define PrepareStats (warp=true)
 {
-    Call //("Profiler lists: 64 horizons per counter; length = start index of the last counter + 64");
+    Call //("Profiler lists");
     List.DeleteAll(ProfilerByHorizon);
     Repeat ((Const.Profiler.LazyHits + 64))
     {
@@ -16199,7 +16199,7 @@ Define PrintStats.HorizonHeader(bool WithTimes) (warp=true)
 
 Define PrintStats.HorizonRow(string Horizon)(bool Ratios) (warp=true)
 {
-    Call //("Rows without any counted event are skipped");
+    Call //("Skip empty rows");
     If ((((((((((ProfilerByHorizon[(Const.Profiler.RazoringCalls + Horizon)] + ProfilerByHorizon[(Const.Profiler.RFPCalls + Horizon)]) + ProfilerByHorizon[(Const.Profiler.NMPCalls + Horizon)]) + ProfilerByHorizon[(Const.Profiler.FutilityCalls + Horizon)]) + ProfilerByHorizon[(Const.Profiler.DeltaCalls + Horizon)]) + ProfilerByHorizon[(Const.Profiler.QSEECalls + Horizon)]) + ProfilerByHorizon[(Const.Profiler.LMRCalls + Horizon)]) + ProfilerByHorizon[(Const.Profiler.PVSCalls + Horizon)]) + ProfilerByHorizon[(Const.Profiler.TTNodeProbe + Horizon)]) + ProfilerByHorizon[(Const.Profiler.TTMoveProbe + Horizon)]) > 0)
     {
         If (Horizon == 64)
@@ -16212,7 +16212,7 @@ Define PrintStats.HorizonRow(string Horizon)(bool Ratios) (warp=true)
         }
         Glob.Profiler.ReportLine = "";
         Call PrintStats.Cell(PrintStats.HorizonRow.Label)(9)((1 == 0));
-        Call //("ProfileHorizonCols holds 4 entries per column: count slot, hit slot, invocation slot, hit slot counts misses");
+        Call //("Profiler columns");
         PrintStats.HorizonRow.ColumnIdx = 1;
         If Ratios
         {
@@ -16294,7 +16294,7 @@ Define PrintStats.ThroughputRow(string Label)(string FullCount)(string Quiescenc
 
 Define PrintStats.TimeCell(string BaseIdx)(string Horizon)(string Width) (warp=true)
 {
-    Call //("Seconds rounded down to 0.01");
+    Call //("Round seconds");
     Call PrintStats.Cell((floor((100 * ProfilerTimeByHorizon[(BaseIdx + Horizon)])) / 100))(Width)((1 == 1));
 }
 
@@ -16333,7 +16333,7 @@ Define Profiler.BestMove(string Ply)(string Horizon)(bool Quiescence) (warp=true
 
 Define Profiler.CountByHorizon(string BaseIdx)(string Horizon)(string Ply) (warp=true)
 {
-    Call //("Slot = horizon + 1; quiescence nodes count in slot 64");
+    Call //("Slot per horizon, quiescence nodes in last slot");
     Profiler.CountByHorizon.Slot = (Horizon + 1);
     If (Search.Stack.Quiescence[Ply] == 1)
     {
@@ -16359,7 +16359,7 @@ Define Profiler.MethodExit(num Id) (warp=false)
 
 Define Profiler.MoveGeneration(string Ply)(bool CalcAttackState)(bool CapturesOnly)(string TimeSign) (warp=true)
 {
-    Call //("Method id: one block of Const.MaxPlyStackFrames ids per kind (attack captures, attack all, move captures, move all), plus Ply");
+    Call //("Method id");
     Profiler.MoveGeneration.BaseIdx = Const.ProfilerTime.MoveGenBaseIdx;
     If CalcAttackState
     {
@@ -16385,7 +16385,7 @@ Define Profiler.Reset (warp=true)
 
 Define Profiler.TimeByHorizon(string BaseIdx)(string Ply)(string TimeSign) (warp=true)
 {
-    Call //("Slot = horizon + 1; quiescence nodes count in slot 64");
+    Call //("Slot per horizon, quiescence nodes in last slot");
     Profiler.TimeByHorizon.Slot = (Search.Stack.HorizonAtPly[Ply] + 1);
     If (Search.Stack.Quiescence[Ply] == 1)
     {
@@ -16397,7 +16397,7 @@ Define Profiler.TimeByHorizon(string BaseIdx)(string Ply)(string TimeSign) (warp
 
 Define QuickSort (warp=true)
 {
-    Call //("Quicksort of CalcMovesScoreList, descending, CalcMovesMoveList alongside; QSPartStack keeps LowerIdx across the first recursive call");
+    Call //("Quicksort moves by score");
     List.DeleteAll(QSPartStack);
     Call QuickSortImpl(1)(List.Length(CalcMovesScoreList));
 }
@@ -16463,7 +16463,7 @@ Define ResetSearchInfo (warp=true)
 
 Define ResetSearchState (warp=true)
 {
-    Call //("Per-ply search stacks and search counters to their start values (SearchWrp.Prep, book lookup, InitBoard); the history tables keep their values");
+    Call //("Reset search stack and counters, history tables are kept");
     List.DeleteAll(Search.Stack.PreLMPLimit<Nullable>);
     List.DeleteAll(Search.Stack.KillerMoves);
     List.DeleteAll(Search.Stack.PinSquareIdx);
@@ -16552,7 +16552,7 @@ Define ResetSearchState (warp=true)
     List.DeleteAll(Search.Stack.TargetPiecesIdx);
     List.DeleteAll(Search.Stack.PersistedBoardAttackedSnapshot);
     List.DeleteAll(Search.Stack.PickedLegalMovesCount);
-    Call //("One item per ply, two killer moves per ply; PlyContKey 13615 = 35 * 389, the continuation key of the null move");
+    Call //("Initialize per-ply lists");
     Repeat (Const.MaxPlyStackFrames)
     {
         List.Add(Search.Stack.PreLMPLimit<Nullable>, Const.Null);
@@ -16668,7 +16668,7 @@ Define ResetSearchState (warp=true)
 
 Define ResizeTT (warp=true)
 {
-    Call //("Increase the TT capacity by doubling: the cluster count stays a power of two, so cluster c splits on one hash bit into c (bit 0) or c + old cluster count (bit 1); entries keep their order (TTFindSlot stops at the first empty entry)");
+    Call //("Grow transposition table by doubling");
     ResizeTT.OldLen = List.Length(TTNodeEntry<Nullable>);
     ResizeTT.ClusterSize = (Const.TTNodeEntrySize * 4);
     ResizeTT.OldClusters = (ResizeTT.OldLen / ResizeTT.ClusterSize);
@@ -16676,7 +16676,7 @@ Define ResizeTT (warp=true)
     {
         List.Add(TTNodeEntry<Nullable>, Const.Null);
     }
-    Call //("Split bit = hash bit log2(OldClusters) = key bit log2(OldClusters) - 16 = floor(Key / SplitBitWeight) % 2");
+    Call //("Split entries by hash bit");
     ResizeTT.SplitBitWeight = (ResizeTT.OldClusters / 65536);
     ResizeTT.ClusterIdx = 1;
     Repeat (ResizeTT.OldClusters)
@@ -17267,7 +17267,7 @@ Define Search(string Alpha)(string Beta)(string Horizon)(string Ply)(bool Initia
     Glob.Info.NodesQ += Glob.Stats.NodeCountQuiescence;
     Glob.Info.Moves += Glob.Stats.MoveCount;
     Glob.Info.MovesQ += Glob.Stats.MoveCountQuiescence;
-    Call //("A search that beat alpha with no root move excluded leaves its PV as the first move-ordering choice of the next search");
+    Call //("Keep PV for move ordering of next search");
     If (((Not ((Ret.Search.Move == 0))) And (Ret.Search.Eval<Nullable> > Alpha)) And (Not ((Ret.Search.Eval<Nullable> == Const.Null))))
     {
         List.DeleteAll(Search.Stack.PVStablePrev);
@@ -17294,7 +17294,7 @@ Define Search.CollectStats(string Horizon)(string Ply)(bool Quiescence)(string Q
 
 Define Search.DetectCheckmate(string Ply) (warp=true)
 {
-    Call //("Mate scores count plies from game start: king captured by the previous move = mated; kings adjacent = the side to move captures the king");
+    Call //("Virtual king captures on previous ply => depth-corrected checkmate evaluation");
     If (Ply > 1)
     {
         If (abs(Search.Stack.TargetPieces[(Ply - 1)]) == GoK_EngineKing)
@@ -17316,7 +17316,7 @@ Define Search.DetectDraw(string Ply) (warp=true)
     Search.DetectDraw.IsDraw = 0;
     If (Ply > 1)
     {
-        Call //("Insufficient material: no pawn, queen or rook, at most one minor piece in total");
+        Call //("Fast draw-by-material verification");
         If ((((Glob.Board.PlayerPawnCount == 0) And (Glob.Board.EnginePawnCount == 0)) And (Glob.Board.PlayerQueenCount == 0)) And ((Glob.Board.EngineQueenCount + 0) == 0))
         {
             If ((Glob.Board.EngineRookCount + Glob.Board.PlayerRookCount) == 0)
@@ -17346,14 +17346,14 @@ Define Search.DetectDrawByRepetition(string Ply) (warp=true)
 {
     If (Ply > 1)
     {
-        Call //("Fifty-move rule: more than 99 reversible plies, not in check");
+        Call //("Rule of 50 moves");
         Search.DetectDrawByRepetition.FiftyMoveCount = BoardHistoryFiftyMoves[List.Length(BoardHistoryFiftyMoves)];
         If ((Search.DetectDrawByRepetition.FiftyMoveCount > 99) And (Search.Stack.CheckedState[Ply] == 0))
         {
             List.ReplaceItem(Search.Stack.SearchEval<Nullable>, Ply, (2 - ((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) - (4 * floor(((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) / 4))))));
             Stop(this script);
         }
-        Call //("Repetition after 4 or more reversible plies: same hash and castling state an even number of plies back, in the search stack (same en-passant square, not across a null move) or in the game history (not inside a null-move search); draw on one repetition inside the search or two in all");
+        Call //("Draw-by-repetition detection, search stack first, then game history");
         If (Search.DetectDrawByRepetition.FiftyMoveCount > 3)
         {
             Search.DetectDrawByRepetition.Hash = (Glob.Board.CurrentHash + 0);
@@ -17420,7 +17420,7 @@ Define Search.DetectExtension(string Horizon)(string Ply)(bool Quiescence) (warp
         Search.DetectExtension.HashMove = Search.Stack.NodeTTMove[Ply];
         If ((((((Search.DetectExtension.Move == Search.DetectExtension.HashMove) And (Not ((Search.DetectExtension.HashMove == 0)))) And (Search.Stack.PlyExtension[Ply] == 0)) And (Ply > 1)) And (Not ((Search.Stack.SingularState[Ply] == 1)))) And ((Ply - 1) < (2 * Glob.Search.IterationIdx<Nullable>)))
         {
-            Call //("Hash move extension at depth < 8: lower-bound hash move, static score at least 12 below alpha: + 1 ply; + 2 in a non-PV node for a quiet hash move stored at depth - 3 or more with the static score at least 22 below alpha");
+            Call //("Hash move extension");
             If (Not ((((Horizon < 8) And (Search.Stack.CheckedState[Ply] == 0)) And (Search.Stack.NodeTTType<Nullable>[Ply] == Const.TTType.LowBound))))
             {
                 Stop(this script);
@@ -17456,7 +17456,7 @@ Define Search.EvaluateEarlyExits(bool Quiescence)(string InPly)(string InExclude
     }
     If ((Not (Quiescence)) And (InPly > 1))
     {
-        Call //("Mate distance pruning: mate scores are +-(100000 - HistoryPly), HistoryPly = plies from game start (game + search plies)");
+        Call //("Mate distance pruning");
         Search.Main.HistoryPly = List.Length(BoardHistoryFiftyMoves);
         If (Not (((-100000 + Search.Main.HistoryPly) < Search.Stack.Betas[InPly])))
         {
@@ -17473,12 +17473,12 @@ Define Search.EvaluateEarlyExits(bool Quiescence)(string InPly)(string InExclude
     }
     If (InPly > 1)
     {
-        Call //("Draw score = 2 - (node count % 4), -1 .. 2, so the search does not settle on one fixed draw line");
+        Call //("Draw score with small variation, avoids settling on one draw line");
         Search.Main.NodeTotal = (Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence);
         Search.Main.DrawEval = (2 - (Search.Main.NodeTotal - (4 * floor((Search.Main.NodeTotal / 4)))));
         If ((Search.Stack.Alphas[InPly] < Search.Main.DrawEval) And (InExcludedMove == 0))
         {
-            Call //("Can the side to move repeat a position with one move? Then it has at least a draw: alpha = draw, cutoff if draw >= beta");
+            Call //("Upcoming repetition => at least a draw");
             Call UpcomingRepetition(InPly);
             If (Ret.Search.UpcomingRepetition == 1)
             {
@@ -17503,7 +17503,7 @@ Define Search.EvaluateEarlyExits(bool Quiescence)(string InPly)(string InExclude
 
 Define Search.Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
 {
-    Call //("Prune this move unsearched? Main search: late move, futility, history and SEE pruning; quiescence: futility, SEE and quiet-evasion pruning; margins * 23 / 40 = in this evaluation's score unit");
+    Call //("Move pruning: LMP, futility, history and SEE pruning");
     Search.Futility.Horizon = (Horizon + 0);
     Search.Futility.Ply = (Ply + 0);
     If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
@@ -17562,7 +17562,7 @@ Define Search.Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
     }
     If (((Search.Futility.PutsInCheck == 0) And ((Search.Futility.Promotion + 0) == 0)) And ((Search.Stack.CheckedState[Search.Futility.Ply] + 0) == 0))
     {
-        Call //("Futility pruning: static score (quiescence: stand-pat score) + margin not above alpha; in quiescence only for a capture that also fails SEE >= 1");
+        Call //("Futility pruning");
         Search.Futility.FutilityMargin<Nullable> = Const.Null;
         If Quiescence
         {
@@ -17575,7 +17575,7 @@ Define Search.Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
         {
             If (((Search.Futility.IsEvalKnown == 1) And (Search.Futility.Ply > 1)) And (Search.Futility.TargetPiece == 0))
             {
-                Call //("Reduced depth of a quiet move, at least 0: depth - (late move reduction base as in Search_GetReduction1024 + 726 on a hash PV node) / 1024");
+                Call //("Reduced depth for quiet move");
                 Search.Futility.MoveCount = Search.Stack.PickedLegalMovesCount[Search.Futility.Ply];
                 Search.Futility.LmrDepth = (Search.Futility.Horizon - floor(((floor((1024 * (0.78 + ((ln((((Search.Futility.Horizon + 255) - abs((Search.Futility.Horizon - 255))) / 2)) * ln((((Search.Futility.MoveCount + 255) - abs((Search.Futility.MoveCount - 255))) / 2))) / 2.36)))) + (726 * Search.Stack.IsTTPv[Search.Futility.Ply])) / 1024)));
                 If (Search.Futility.LmrDepth < 0)
@@ -17665,7 +17665,7 @@ Define Search.Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
         {
             If ((Search.Futility.IsEvalKnown == 1) And (Search.Futility.Ply > 1))
             {
-                Call //("History pruning (quiet move at reduced depth < 6, capture at depth < 5), then SEE pruning with a threshold that falls with depth");
+                Call //("History pruning, then SEE pruning");
                 If ((Search.Futility.TargetPiece == 0) And (Search.Futility.Promotion == 0))
                 {
                     Search.Futility.SeeThreshold = floor(((-2280 * (Search.Futility.LmrDepth * Search.Futility.LmrDepth)) / 97));
@@ -17743,7 +17743,7 @@ Define Search.Futility(string Horizon)(string Ply)(bool Quiescence) (warp=true)
             }
         }
     }
-    Call //("Quiescence: a quiet move not in check is pruned when SEE < -96; quiet check evasions after the second are pruned");
+    Call //("Quiescence search: SEE pruning and quiet evasion pruning");
     If Quiescence
     {
         If (((((Search.Futility.TargetPiece == 0) And (Ret.Search.Futility.MoveState == Const.MoveState.Search)) And (Search.Stack.CheckedState[Search.Futility.Ply] == 0)) And (Search.Stack.SearchEval<Nullable>[Search.Futility.Ply] > (0 - Const.AbsMinCheckmateEval))) And (Search.Futility.Promotion == 0))
@@ -17881,7 +17881,7 @@ Define Search.Init (warp=true)
         List.DeleteAll(Search.Stack.PVStable);
         List.DeleteAll(Search.Stack.PVStablePrev);
         Call Profiler.Reset;
-        Call //("Hash table age = search number * 100 + iteration: a new search starts at the next multiple of 100");
+        Call //("TT age");
         Glob.TT.CurrentAge = ((floor((Glob.TT.CurrentAge / 100)) + 1) * 100);
         Search.Init.KillerIdx = 1;
         Repeat (List.Length(Search.Stack.KillerMoves))
@@ -17920,7 +17920,7 @@ Define Search.InitStack(string Ply)(bool Quiescence) (warp=true)
     }
     If (Search.InitStack.Ply == 1)
     {
-        Call //("Root: castling state from the board; a side that castled, moved its king or moved both rooks gets all its castling flags set");
+        Call //("Root: castling state from board");
         Search.InitStack.CastlingState<Nullable> = ((((Glob.Board.HasEngineCastled * CastlingStatePow2[1]) + (Glob.Board.HasEngineKingMoved * CastlingStatePow2[2])) + ((Glob.Board.HasEngineRookKSMoved * CastlingStatePow2[3]) + (Glob.Board.HasEngineRookQSMoved * CastlingStatePow2[4]))) + (((Glob.Board.HasPlayerCastled * CastlingStatePow2[5]) + (Glob.Board.HasPlayerKingMoved * CastlingStatePow2[6])) + ((Glob.Board.HasPlayerRookKSMoved * CastlingStatePow2[7]) + (Glob.Board.HasPlayerRookQSMoved * CastlingStatePow2[8]))));
         List.ReplaceItem(Search.Stack.CastlingState, 1, Search.InitStack.CastlingState<Nullable>);
         If (Not ((Search.InitStack.CastlingState<Nullable> == Const.Null)))
@@ -17976,7 +17976,7 @@ Define Search.InitStack(string Ply)(bool Quiescence) (warp=true)
     {
         List.ReplaceItem(Search.Stack.Quiescence, Search.InitStack.Ply, 0);
     }
-    Call //("Attack tables: computed here at plies 1 and 2, on demand at later plies");
+    Call //("Create attack tables at low ply, otherwise on demand");
     If (Search.InitStack.Ply == 1)
     {
         Call CalcBoardAttackedByMove(2);
@@ -18001,7 +18001,7 @@ Define Search.InternalIterativeDeepening(string Horizon)(string Ply)(bool Quiesc
 
 Define Search.LateMovePruning(string InPly)(string InIsUnmade)(string InMove)(string InSourceIdx)(string InSourcePiece) (warp=true)
 {
-    Call //("Late move pruning: more than (3 + d * d) / (2 - improving) + history * 985 / 8388608 legal moves tried, d = min(depth, 15); the remaining quiet moves are skipped too");
+    Call //("Late move pruning => skip remaining quiets");
     Search.Futility.MoveCountLimit = Search.Stack.PreLMPLimit<Nullable>[InPly];
     Search.Futility.MoveCount = Search.Stack.PickedLegalMovesCount[InPly];
     If (Search.Futility.MoveCount > (floor((Search.Futility.MoveCountLimit / 2)) - 8))
@@ -18057,7 +18057,7 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
         Search.Main.ClockNext = 0;
         Ret.Search.Main.Move = 0;
     }
-    Call //("Alpha-beta search of one node (Quiescence: quiescence search); result in SearchEval[Ply], best move in BestMoves[Ply]");
+    Call //("Search function (alpha-beta pruning)");
     List.ReplaceItem(Search.Stack.SearchEval<Nullable>, Search.Main.Ply, Const.Null);
     If (Quiescence And (Not (((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) < Search.Main.ClockNext))))
     {
@@ -18090,14 +18090,14 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     {
         Stop(this script);
     }
-    Call //("Internal iterative reduction: PV or cut node without a hash move, or with one searched 4 or more plies shallower: one ply less");
+    Call //("Internal iterative reductions");
     If (((((((Not (Quiescence)) And (Search.Main.Ply > 1)) And (Search.Stack.Horizon[Search.Main.Ply] > 2)) And ((Search.Stack.Cutnode[Search.Main.Ply] == 1) Or (Search.Stack.IsPvNode[Search.Main.Ply] == 1))) And (Search.Main.ExcludedMove == 0)) And ((Search.Stack.NodeTTMove[Search.Main.Ply] == 0) Or (((Search.Stack.NodeTTHorizon<Nullable>[Search.Main.Ply] + 3) < Search.Stack.Horizon[Search.Main.Ply]) And (Not ((Search.Stack.NodeTTHorizon<Nullable>[Search.Main.Ply] == Const.Null)))))) And (Not ((Search.Stack.SingularState[Search.Main.Ply] == 1))))
     {
         List.ReplaceItem(Search.Stack.Horizon, Search.Main.Ply, (Search.Stack.Horizon[Search.Main.Ply] - 1));
     }
     If (Search.Main.Ply > (Const.MaxPlyStackFrames - 10))
     {
-        Call //("Ply stack nearly full: return the static evaluation");
+        Call //("Search stack nearly full => return static eval");
         Call Evaluate((Search.Main.Ply - 1))((1 == 1));
         Call AdjustEval(Search.Main.Ply)(Ret.Evaluate.Eval<Nullable>);
         List.ReplaceItem(Search.Stack.SearchEval<Nullable>, Search.Main.Ply, Search.Stack.StaticEval<Nullable>[Search.Main.Ply]);
@@ -18133,7 +18133,7 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                 {
                     If ((Not ((Search.Stack.StaticEval<Nullable>[Search.Main.Ply] == Const.Null))) And (Not ((Search.Stack.StaticEval<Nullable>[(Search.Main.Ply - 1)] == Const.Null))))
                     {
-                        Call //("Opponent's quiet move: main history bonus from the static evaluation change it caused; index and update as in UpdateStats (main history)");
+                        Call //("History bonus for opponent's quiet move, according to static eval change");
                         Search.Main.EvalChangeBonus = floor((((0 - (Search.Stack.StaticEval<Nullable>[(Search.Main.Ply - 1)] + Search.Stack.StaticEval<Nullable>[Search.Main.Ply])) * 40) / 23));
                         Search.Main.EvalChangeBonus = (Search.Main.EvalChangeBonus * 10);
                         If (Search.Main.EvalChangeBonus < -1841)
@@ -18168,7 +18168,7 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
                 If (((Search.Stack.Reduction[(Search.Main.Ply - 1)] > 2) Or ((Search.Stack.Reduction[(Search.Main.Ply - 1)] > 1) And (Search.Stack.Horizon[Search.Main.Ply] > 1))) And (Not ((Search.Stack.StaticEval<Nullable>[(Search.Main.Ply - 1)] == Const.Null))))
                 {
                     Call GetStaticEval(Search.Main.Ply);
-                    Call //("Hindsight depth adjustment after a reduced parent: eval + parent eval <= 0: one ply deeper; >= 116: one ply shallower");
+                    Call //("Hindsight depth adjustment after reduced parent");
                     Search.Main.EvalSumWithParent = (Search.Stack.StaticEval<Nullable>[Search.Main.Ply] + Search.Stack.StaticEval<Nullable>[(Search.Main.Ply - 1)]);
                     If ((Not ((Search.Main.EvalSumWithParent > 0))) And (Search.Stack.Reduction[(Search.Main.Ply - 1)] > 2))
                     {
@@ -18261,7 +18261,7 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     }
     If ((Not (Quiescence)) And (Search.Main.Ply > 1))
     {
-        Call //("Late move pruning limit: (3 + d * d) / (2 - improving), d = min(depth, 15)");
+        Call //("LMP limit");
         Search.Main.LMPDepth = (((Search.Stack.Horizon[Search.Main.Ply] + 15) - abs((Search.Stack.Horizon[Search.Main.Ply] - 15))) / 2);
         List.ReplaceItem(Search.Stack.PreLMPLimit<Nullable>, Search.Main.Ply, (3 + (Search.Main.LMPDepth * Search.Main.LMPDepth)));
     }
@@ -18276,13 +18276,13 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     }
     If (((Search.Stack.CheckedState[Search.Main.Ply] == 1) And (Search.Stack.PickedLegalMovesCount[Search.Main.Ply] > 0)) And (BoardHistoryFiftyMoves[List.Length(BoardHistoryFiftyMoves)] > 99))
     {
-        Call //("50-move rule in check: a draw only once a legal move shows it is not checkmate");
+        Call //("Rule of 50 moves when in check => draw only if not checkmate");
         Search.Main.NodeTotal = (Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence);
         List.ReplaceItem(Search.Stack.SearchEval<Nullable>, Search.Main.Ply, (2 - (Search.Main.NodeTotal - (4 * floor((Search.Main.NodeTotal / 4))))));
         List.ReplaceItem(Search.Stack.BestMoves, Search.Main.Ply, 0);
         List.ReplaceItem(Search.Stack.IsBestMoveQuiet, Search.Main.Ply, 0);
     }
-    Call //("Bound type of the result: lower bound if >= beta, exact in a PV node with a best move (not in quiescence), else upper bound");
+    Call //("Evaluation alpha-bound, beta-bound or exact?");
     If (Not (((Search.Stack.SearchEval<Nullable>[Search.Main.Ply] < Search.Stack.Betas[Search.Main.Ply]) Or (Search.Stack.SearchEval<Nullable>[Search.Main.Ply] == Const.Null))))
     {
         List.ReplaceItem(Search.Stack.ScoreTypes, Search.Main.Ply, Const.TTType.LowBound);
@@ -18300,7 +18300,7 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     }
     If (Glob.Search.IsTimeout == 0)
     {
-        Call //("No legal move: checkmate (-100000 + plies from game start) or stalemate (draw score)");
+        Call //("No legal move => checkmate or stalemate");
         If (Search.Stack.PickedLegalMovesCount[Search.Main.Ply] == 0)
         {
             If (Not ((Search.Main.ExcludedMove == 0)))
@@ -18355,8 +18355,8 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
 
 Define Search.MoveLoop(string Ply)(bool Quiescence)(string ExcludedMove) (warp=true)
 {
-    Call //("Move loop: pick (staged generator), prune or search, revert; raise alpha and keep the best move, cut off at beta; the root stops at a found mate or an aspiration fail high");
-    Call //("Reduced quiet move searched again at full depth (LMRState 2 = fail high, 3 = fail low): continuation history bonus, malus if it failed low");
+    Call //("Move generation and move loop");
+    Call //("History update after re-search of reduced move");
     Repeat Until ((Search.Stack.PickMoveResult[Search.Main.Ply] + 0) == 0)
     {
         If ((Not (Quiescence)) And ((Search.Main.Ply == 1) Or (Search.Stack.Horizon[Search.Main.Ply] > 1)))
@@ -18706,7 +18706,7 @@ Define Search.NullMovePruning(string Horizon)(string Ply)(bool Cutnode)(bool Qui
                     Search.NullMovePruning.Eval<Nullable> = Search.Stack.StaticEval<Nullable>[Ply];
                     If (Not ((Search.NullMovePruning.Eval<Nullable> == Const.Null)))
                     {
-                        Call //("Null move pruning: static score >= beta + margin and no hash upper bound below beta: pass the move; a search reduced by 6 + depth / 5 plies that still fails high cuts (a mate score gives beta)");
+                        Call //("Null move pruning");
                         Call GetImproving(Ply);
                         Search.NullMovePruning.IsImproving<Nullable> = Ret.GetImproving.IsImproving<Nullable>;
                         If (Search.NullMovePruning.IsImproving<Nullable> == Const.Null)
@@ -18762,7 +18762,7 @@ Define Search.NullMovePruning(string Horizon)(string Ply)(bool Cutnode)(bool Qui
         }
         If (((((Not (Quiescence)) And (Horizon > 14)) And (Glob.Search.IsTimeout == 0)) And (Not ((Search.Stack.SearchEval<Nullable>[Ply] == Const.Null)))) And (Search.MinNmpPly == 0))
         {
-            Call //("Verification at depth > 14: the fail high stands only if a zero-window search of this position at depth - (6 + depth / 5), without null moves before ply SP.MinNmpPly, also fails high");
+            Call //("Null move verification search at high depth");
             Search.NullMovePruning.VerificationDepth = (Horizon - (6 + floor((Horizon / 5))));
             Search.MinNmpPly = ((Ply + 2) + floor(((Search.NullMovePruning.VerificationDepth * 3) / 4)));
             List.ReplaceItem(Search.Stack.SearchEval<Nullable>, Ply, Const.Null);
@@ -18797,7 +18797,7 @@ Define Search.OnBestRootMoveFound (warp=true)
 Define Search.PrepareProbCut(string Ply) (warp=true)
 {
     Call GetImproving(Ply);
-    Call //("ProbCut: margin 307, 297 unless known not improving, * 23 / 40 from tuning units to score units; captures that beat beta + margin in a reduced search cut the node");
+    Call //("Probcut");
     Search.PrepareProbCut.Margin = (307 - (10 * (Not (((Ret.GetImproving.IsImproving<Nullable> == 0) And (Not ((Ret.GetImproving.IsImproving<Nullable> == Const.Null))))))));
     List.ReplaceItem(Search.Stack.ProbCutBeta<Nullable>, Ply, (Search.Stack.Betas[Ply] + floor(((Search.PrepareProbCut.Margin * 23) / 40))));
     Ret.Search.PrepareProbCut.IsExcludedByTT = 0;
@@ -18925,7 +18925,7 @@ Define Search.Razoring(string Horizon)(string Ply)(bool Quiescence) (warp=true)
             If ((Not ((Ret.IsQuietMove.IsQuiet == 1))) Or (Search.Razoring.HashMove == 0))
             {
                 Call GetStaticEval(Ply);
-                Call //("Razoring at depth < 5: static score + 347 * depth * 23 / 40 not above alpha and no quiet hash move: a quiescence search not above alpha gives the score");
+                Call //("Razoring");
                 Search.Razoring.Margin = floor((((347 * Horizon) * 23) / 40));
                 If ((Not (((Search.Stack.StaticEval<Nullable>[Ply] + Search.Razoring.Margin) > Search.Stack.Alphas[Ply]))) And (Not ((Search.Stack.StaticEval<Nullable>[Ply] == Const.Null))))
                 {
@@ -18972,7 +18972,7 @@ Define Search.ReverseFutilityPruning(string Horizon)(string Ply) (warp=true)
         Search.ReverseFutilityPruning.Eval<Nullable> = Search.Stack.StaticEval<Nullable>[Ply];
         If (Not ((Search.ReverseFutilityPruning.Eval<Nullable> == Const.Null)))
         {
-            Call //("Reverse futility pruning at depth < 13: static score - margin >= beta fails high with (313 * static score + 711 * beta) / 1024, with the static score itself when a mate score is involved");
+            Call //("Reverse futility pruning");
             Call GetImproving(Ply);
             Search.ReverseFutilityPruning.Margin = (84 * (Horizon - (Not (((Ret.GetImproving.IsImproving<Nullable> == 0) And (Not ((Ret.GetImproving.IsImproving<Nullable> == Const.Null))))))));
             Search.ReverseFutilityPruning.Beta = Search.Stack.Betas[Ply];
@@ -19005,7 +19005,7 @@ Define Search.SearchCore(string Horizon)(string Ply)(bool Cutnode)(bool Quiescen
     Search.SearchCore.DepthAdjust = 0;
     If ((Not (Quiescence)) And (Glob.Search.IsTimeout == 0))
     {
-        Call //("Late move reduction: zero-window search at reduced depth");
+        Call //("Late move reduction");
         Call Search.GetReduction(Search.SearchCore.Horizon)(Search.SearchCore.Ply)(Cutnode);
         Search.SearchCore.Reduction = Ret.Search.GetReduction.Reduction;
         If (Not (((Search.Stack.ReductionBase<Nullable>[Search.SearchCore.Ply] + 0) == (Const.Null + 0))))
@@ -19035,7 +19035,7 @@ Define Search.SearchCore(string Horizon)(string Ply)(bool Cutnode)(bool Quiescen
                 }
             }
         }
-        Call //("Full-depth zero-window search: after a reduced search beat alpha, or when the move was not reduced");
+        Call //("Full depth null window search");
         Search.SearchCore.IsFullDepthSearch = 0;
         Search.SearchCore.DepthAdjust = 0;
         If (Glob.Search.IsTimeout == 0)
@@ -19046,7 +19046,7 @@ Define Search.SearchCore(string Horizon)(string Ply)(bool Cutnode)(bool Quiescen
                 {
                     If (Ret.Search.SearchCore.NodeEval<Nullable> > Search.Stack.Alphas[Search.SearchCore.Ply])
                     {
-                        Call //("Depth adjust: + 1 when the reduced result beats the best score by (44 + 4 * new depth) * 23 / 40, - 1 when it does not beat it by new depth * 23 / 40 (no best score yet = -100000)");
+                        Call //("Adjust depth according to reduced search result");
                         Search.SearchCore.IsFullDepthSearch = 1;
                         Search.SearchCore.NewDepth = ((Search.SearchCore.Horizon + Search.Stack.PlyExtension[Search.SearchCore.Ply]) - 1);
                         Search.SearchCore.DepthAdjust = (0 + ((2 * (Ret.Search.SearchCore.NodeEval<Nullable> - Search.Stack.Alphas[Search.SearchCore.Ply])) > (78 + (11 * Search.Stack.LmrReduction[Search.SearchCore.Ply]))));
@@ -19084,7 +19084,7 @@ Define Search.SearchCore(string Horizon)(string Ply)(bool Cutnode)(bool Quiescen
             }
             If ((Search.Stack.LMRState[Search.SearchCore.Ply] == 1) And (Search.Stack.LmrReduction[Search.SearchCore.Ply] > 0))
             {
-                Call //("LMRState: 0 not reduced, 1 reduced; after the full-depth search of a reduced move 2 = result >= beta, 3 = result <= alpha, 4 = inside the window");
+                Call //("LMR state");
                 If ((Ret.Search.SearchCore.NodeEval<Nullable> > Search.Stack.Alphas[Search.SearchCore.Ply]) And (Not (((Ret.Search.SearchCore.NodeEval<Nullable> + 0) == (Const.Null + 0)))))
                 {
                     If (Not ((Ret.Search.SearchCore.NodeEval<Nullable> < Search.Stack.Betas[Search.SearchCore.Ply])))
@@ -19127,7 +19127,7 @@ Define Search.SearchCore(string Horizon)(string Ply)(bool Cutnode)(bool Quiescen
         {
             Call Profiler.CountByHorizon(Const.Profiler.FullCalls)(Search.SearchCore.Horizon)(Search.SearchCore.Ply);
         }
-        Call //("Full-window search (alpha, beta): quiescence, first move of a PV node, or a PV-node zero-window result above alpha");
+        Call //("Full window search");
         Search.SearchCore.FullWindowReduction = 0;
         If (Not (Quiescence))
         {
@@ -19148,7 +19148,7 @@ Define Search.SearchCore(string Horizon)(string Ply)(bool Cutnode)(bool Quiescen
 
 Define Search.SingularExtension(string Ply)(bool Cutnode)(bool Quiescence)(string ExcludedMove) (warp=true)
 {
-    Call //("Singular extension: all moves but the hash move searched at half depth below SingularBeta; all fail low: extend the hash move 1 to 3 plies; one reaches the node's beta: multi-cut; else negative extension");
+    Call //("Singular extensions");
     If (((((Search.Main.Ply > 1) And (Search.Main.ExcludedMove == 0)) And (Not ((Search.Stack.NodeTTMove[Search.Main.Ply] == 0)))) And (Search.Stack.Horizon[Search.Main.Ply] > (5 + Search.Stack.IsTTPv[Search.Main.Ply]))) And (Search.Stack.SingularState[Search.Main.Ply] == 0))
     {
         If ((((Not ((Search.Stack.NodeTTEval<Nullable>[Search.Main.Ply] == Const.Null))) And ((Search.Main.Ply - 1) < (2 * Glob.Search.IterationIdx<Nullable>))) And (Search.Stack.NodeTTHit[Search.Main.Ply] == 1)) And (Not ((Search.Stack.NodeTTHorizon<Nullable>[Search.Main.Ply] == Const.Null))))
@@ -19181,7 +19181,7 @@ Define Search.SingularExtension(string Ply)(bool Cutnode)(bool Quiescence)(strin
                         Call IsQuietMove(Search.Main.SingularMove);
                         Search.Main.IsSingularMoveQuiet = Ret.IsQuietMove.IsQuiet;
                         List.ReplaceItem(Search.Stack.SingularQuietLMR, Search.Main.Ply, Search.Main.IsSingularMoveQuiet);
-                        Call //("Double and triple extension margins: complexity terms truncated toward zero, * 23 / 40 from tuning units to score units");
+                        Call //("Double and triple extension margins");
                         Search.Main.WasPvTerm = (50 * ((Search.Main.SingularWindow > 1) And (Search.Stack.SingNodeTTWasPv[Search.Main.Ply] == 0)));
                         Search.Main.Complexity = Search.Stack.Complexity[Search.Main.Ply];
                         Search.Main.ComplexityTerm = ((Search.Main.Complexity * 881) / 16777216);
@@ -19247,7 +19247,7 @@ Define Search.StandPat(string InPly) (warp=true)
         List.ReplaceItem(Search.Stack.NodeTTMove, InPly, 0);
     }
     List.ReplaceItem(Search.Stack.QsQuiets, InPly, (0 + (((((Ret.IsQuietMove.IsQuiet == 1) And (Not ((Search.Stack.NodeTTMove[InPly] == 0)))) And (Search.Stack.IsPvNode[InPly] == 0)) And (Search.Stack.CheckedState[InPly] == 0)) And (Not ((Search.Stack.NodeTTType<Nullable>[InPly] == Const.TTType.HighBound))))));
-    Call //("Quiescence search: in check, start from the mated score (an evasion must improve it); else stand pat, SearchEval[Ply] is set from here on");
+    Call //("Quiescence search => standing pat handling (unless in check and must evade)");
     If (Search.Stack.CheckedState[InPly] == 1)
     {
         List.ReplaceItem(Search.Stack.QSQuietEvasions, InPly, 0);
@@ -19262,7 +19262,7 @@ Define Search.StandPat(string InPly) (warp=true)
     {
         Call GetStaticEval(InPly);
         List.ReplaceItem(Search.Stack.SearchEval<Nullable>, InPly, Search.Stack.StaticEval<Nullable>[InPly]);
-        Call //("Hash score as a better stand-pat value: a lower bound above the static evaluation, an upper bound below it, or an exact score replaces it");
+        Call //("Use hash score as better standing pat value");
         If ((Not ((Search.Stack.NodeTTEval<Nullable>[InPly] == Const.Null))) And (Search.Stack.NodeTTHit[InPly] == 1))
         {
             If (((Search.Stack.NodeTTType<Nullable>[InPly] == Const.TTType.Exact) Or ((Search.Stack.NodeTTType<Nullable>[InPly] == Const.TTType.LowBound) And (Search.Stack.NodeTTEval<Nullable>[InPly] > Search.Stack.SearchEval<Nullable>[InPly]))) Or ((Search.Stack.NodeTTType<Nullable>[InPly] == Const.TTType.HighBound) And (Search.Stack.NodeTTEval<Nullable>[InPly] < Search.Stack.SearchEval<Nullable>[InPly])))
@@ -19290,7 +19290,7 @@ Define Search.StandPat(string InPly) (warp=true)
 
 Define Search.StoreResult(bool Quiescence)(string InPly) (warp=true)
 {
-    Call //("Hash table store; outside quiescence first the correction history update from search score - static evaluation");
+    Call //("Update correction history, store to transposition table");
     Search.Main.BestMove = Search.Stack.BestMoves[InPly];
     If Quiescence
     {
@@ -19316,7 +19316,7 @@ Define Search.StoreResult(bool Quiescence)(string InPly) (warp=true)
             If (Search.Main.IsCorrectionHistoryUpdate == 1)
             {
                 Call GetCorrectionHistoryIndices(InPly);
-                Call //("Bonus = trunc((search score - static eval) * 40 / 23 * depth / 8), clamped to +-256; entry v += bonus - trunc(v * |bonus| / 1024); keyed tables are reset on a key mismatch, key = floor(hash / 100000) % 1073741824");
+                Call //("Correction history bonus");
                 Search.Main.CorrBonus = ((floor(((Search.Main.CorrDelta * 40) / 23)) * Search.Stack.Horizon[InPly]) / 8);
                 Search.Main.CorrBonus = (((Search.Main.CorrBonus > 0) - (Search.Main.CorrBonus < 0)) * floor(abs(Search.Main.CorrBonus)));
                 If (Search.Main.CorrBonus > 256)
@@ -19384,7 +19384,7 @@ Define Search.StoreResult(bool Quiescence)(string InPly) (warp=true)
 
 Define Search.TTProbeEval(string Horizon)(string Ply)(bool Cutnode)(bool Quiescence)(string ExcludedMove) (warp=true)
 {
-    Call //("Hash table cutoff in non-PV nodes: a stored score deep enough and bounded on the right side ends the node (SearchEval[Ply]); a quiet hash move at or above beta gets a history bonus");
+    Call //("TT cutoff in non-PV nodes");
     Search.TTProbeEval.Rule50 = BoardHistoryFiftyMoves[List.Length(BoardHistoryFiftyMoves)];
     If (((ExcludedMove + 0) == 0) And (Ply > 1))
     {
@@ -19481,7 +19481,7 @@ Define Search.TTProbeEval(string Horizon)(string Ply)(bool Cutnode)(bool Quiesce
 
 Define Search.UpdateHistory(bool Quiescence)(string InPly)(string InExcludedMove) (warp=true)
 {
-    Call //("History after the move loop: bonus for the best move, malus for the other quiet moves (only when the best move is quiet) and for the other captures; depth + 1 when the result is not below the static evaluation");
+    Call //("History update after move loop: bonus for best move, malus for the others");
     If ((Not (Quiescence)) And (Not ((Search.Stack.BestMoves[InPly] == 0))))
     {
         Search.Main.HistoryDepth = (Search.Stack.Horizon[InPly] + (((Search.Stack.CheckedState[InPly] == 0) And (Not ((Search.Stack.StaticEval<Nullable>[InPly] == Const.Null)))) And (Not ((Search.Stack.StaticEval<Nullable>[InPly] > Search.Stack.SearchEval<Nullable>[InPly])))));
@@ -19527,7 +19527,7 @@ Define Search.UpdateHistory(bool Quiescence)(string InPly)(string InExcludedMove
     }
     If (((((((Not (Quiescence)) And (InPly > 1)) And (Glob.Search.IsTimeout == 0)) And (Search.Stack.BestMoves[InPly] == 0)) And (Search.Stack.PickedLegalMovesCount[InPly] > 0)) And (InExcludedMove == 0)) And (Not ((Search.Stack.SearchEval<Nullable>[InPly] == Const.Null))))
     {
-        Call //("Fail low: the opponent's previous move refuted all our moves; history bonus for it (quiet: main history, capture: capture history)");
+        Call //("Failing low => history bonus for opponent's previous move");
         Search.Main.PrevMove<Nullable> = Search.Stack.AppliedMove<Nullable>[(InPly - 1)];
         If (Not (((Search.Main.PrevMove<Nullable> == 0) Or (Search.Main.PrevMove<Nullable> == Const.Null))))
         {
@@ -19611,7 +19611,7 @@ Define SearchWrapper (warp=false)
 
 Define SearchWrapper.Blitz (warp=false)
 {
-    Call //("Levels 3 and 4: think time (Level - 2) * 2 s, at most that many iterations * 2 (Scratch 3: * 1)");
+    Call //("Levels 3 and 4: think time and depth limit");
     SearchWrapper.Blitz.ThinkTimeLimit = ((Glob.Config.Level - 2) * 2);
     Glob.Search.ThinkTimeStart = (Sensing.DaysSince2000() * 86400);
     Call ResetSearchInfo;
@@ -19729,7 +19729,7 @@ Define SearchWrapper.Iteration (warp=true)
     {
         SearchWrapper.Iteration.IsTimedGame = 1;
     }
-    Call //("Aspiration window from iteration 5: best score +- Delta, Delta = 22 + |best score| / 10, Delta * 1.5 after each fail, full window once Delta >= 206 or at a mate score; each fail high searches one ply shallower");
+    Call //("Aspiration window");
     If (((Glob.Search.IterationIdx<Nullable> > 4) And (Not ((Glob.Search.BestMoveEval<Nullable> == Const.Null)))) And (abs(Glob.Search.BestMoveEval<Nullable>) < Const.AbsMinCheckmateEval))
     {
         SearchWrapper.Iteration.AspirationDelta = floor((22 + (abs(Glob.Search.BestMoveEval<Nullable>) / 10)));
@@ -19848,7 +19848,7 @@ Define SearchWrapper.Iteration (warp=true)
     {
         If ((SearchWrapper.Iteration.IsTimedGame == 1) And (Glob.Search.IterationIdx<Nullable> > 4))
         {
-            Call //("Soft time limit: optimum time scaled by best-move stability and changes and by a falling-score factor (0.5 .. 1.5); stop when the next iteration, DepthTimeGrowth * time used, would pass it");
+            Call //("Soft time limit, according to best move stability and falling score");
             Glob.SearchWrapper.BestMoveChanges = (Glob.SearchWrapper.BestMoveChanges / 2);
             If (Glob.Search.IterationBestMove == Glob.SearchWrapper.StableBestMove)
             {
@@ -19881,7 +19881,7 @@ Define SearchWrapper.Iteration (warp=true)
             }
             If (Glob.SearchWrapper.IsClockGame == 1)
             {
-                Call //("Clock game: soft limit = planned time * falling-score factor * (1.56 + previous stability value) / (2.2 * stability value) * (1 + 1.7 * best-move changes); stability value 1.63 when the best move held for more than 10 iterations, else 0.73");
+                Call //("Clock game: soft time limit");
                 Glob.SearchWrapper.TimeReduction = 0.73;
                 If (Glob.SearchWrapper.StableBestMoveCount > 10)
                 {
@@ -19923,7 +19923,7 @@ Define SearchWrapper.Iteration (warp=true)
     }
     If ((Glob.Search.IsDone == 1) And (SearchWrapper.Iteration.IsTimedGame == 1))
     {
-        Call //("Engine clock after the move: + increment - time used, + stage time when the move stage is complete; completed depth averaged 0.8 old + 0.2 new");
+        Call //("Update engine clock after move");
         Glob.SearchWrapper.PrevMoveEval<Nullable> = Glob.Search.BestMoveEval<Nullable>;
         Glob.Clock.CurrentTime<Nullable> = (Glob.Clock.CurrentTime<Nullable> + (Glob.Clock.TimeInc - ((Sensing.DaysSince2000() * 86400) - Glob.Search.ThinkTimeStart)));
         Glob.Clock.MoveCount += 1;
@@ -19946,7 +19946,7 @@ Define SearchWrapper.Iteration (warp=true)
 Define SearchWrapper.Prepare (warp=true)
 {
     Call ResetSearchState;
-    Call //("History aging before each search: main history * 750 / 1024, truncated toward zero");
+    Call //("History aging before each search");
     SearchWrapper.Prepare.HistoryIdx = 0;
     Repeat (List.Length(HistoryMoveScores))
     {
@@ -20065,7 +20065,7 @@ Define SearchWrapper.Prepare (warp=true)
         Glob.SearchWrapper.PrevIterEval<Nullable> = Glob.SearchWrapper.PrevMoveEval<Nullable>;
         If ((Glob.Clock.InitialTime > 0) And (Glob.Clock.StageMoves == 0))
         {
-            Call //("Clock game with a base time and no move stages (e.g. 3+2): planned time = share * pool; the share grows with the square root of the plies played and is capped at 0.2 * clock / pool");
+            Call //("Clock game without move stages: planned time");
             Glob.SearchWrapper.IsClockGame = 1;
             SearchWrapper.Prepare.PliesPlayed = List.Length(GameMovesAlgebraicNotation);
             SearchWrapper.Prepare.ClockNow = Glob.Clock.CurrentTime<Nullable>;
@@ -20073,13 +20073,13 @@ Define SearchWrapper.Prepare (warp=true)
             {
                 SearchWrapper.Prepare.ClockNow = 0.001;
             }
-            Call //("Pool = clock + 49 * increment - 52 * 0.05 s; 0.05 s is the safety margin per move for the delay between engine and host");
+            Call //("Time pool, includes safety margin per move");
             SearchWrapper.Prepare.ClockPool = ((SearchWrapper.Prepare.ClockNow + (49 * Glob.Clock.TimeInc)) - (52 * 0.05));
             If (SearchWrapper.Prepare.ClockPool < 0.001)
             {
                 SearchWrapper.Prepare.ClockPool = 0.001;
             }
-            Call //("A large increment compared with the clock allows up to 12 % more");
+            Call //("Large increment => allow more time");
             SearchWrapper.Prepare.ClockIncBonus = (1 + ((12 * Glob.Clock.TimeInc) / SearchWrapper.Prepare.ClockNow));
             If (SearchWrapper.Prepare.ClockIncBonus > 1.12)
             {
@@ -20092,7 +20092,7 @@ Define SearchWrapper.Prepare (warp=true)
                 SearchWrapper.Prepare.ClockShare = SearchWrapper.Prepare.ClockShareCap;
             }
             Glob.SearchWrapper.OptimumThinkTime = ((SearchWrapper.Prepare.ClockShare * SearchWrapper.Prepare.ClockIncBonus) * SearchWrapper.Prepare.ClockPool);
-            Call //("Longest time for this move = (4 + plies played / 12, at most 7) * planned time, at most 0.8 * clock - 0.05 s: the increment comes only after the move");
+            Call //("Maximum time for this move");
             SearchWrapper.Prepare.ClockMaxFactor = (4 + (SearchWrapper.Prepare.PliesPlayed / 12));
             If (SearchWrapper.Prepare.ClockMaxFactor > 7)
             {
@@ -20109,7 +20109,7 @@ Define SearchWrapper.Prepare (warp=true)
                 Glob.SearchWrapper.MaxThinkTime = 0.05;
             }
             Glob.SearchWrapper.ThinkTimeLimit = Glob.SearchWrapper.MaxThinkTime;
-            Call //("No minimum depth in a clock game: the clock decides. The stability value of the previous move is carried over (1 at the first move)");
+            Call //("No minimum depth in clock games");
             Glob.SearchWrapper.MinThinkDepth = 0;
             Glob.SearchWrapper.PrevTimeReduction = Glob.SearchWrapper.TimeReduction;
             If (Glob.SearchWrapper.PrevTimeReduction < 0.5)
@@ -20180,10 +20180,10 @@ Define SEE(string MovePly)(bool WithPinFilter)(string Threshold) (warp=true)
     {
         SEE.QueenIdx = floor(GoK_EngineQueen);
     }
-    Call //("Threshold test: Need = material the capturing side must still win; stop as soon as the outcome is certain either way (not with a promotion, SEE.Full)");
-    Call //("Discovered check: if the last capture opened a line from an enemy slider to the recapturing side's king, only the king may recapture (KingOnly)");
-    Call //("Collect the recapturing side's pieces that attack the target (pawns only diagonally); skip pinned pieces: moving off the line to their own king would expose it to check, unless the capture stays on that line");
-    Call //("SEE: each side recaptures with its cheapest piece (lowest material value). Only one such piece here: it recaptures, no sort needed");
+    Call //("Threshold test, stop as soon as the outcome is certain");
+    Call //("Discovered check => only king may recapture");
+    Call //("Collect attackers of target square, skip pinned pieces");
+    Call //("Single attacker => no sort required");
     SEE.Need = (SEE.CapturedMaterial - Threshold);
     SEE.Lower = 1;
     If (Search.Stack.PlyIsEngine[MovePly] == 1)
@@ -20500,7 +20500,7 @@ Define SetCastlingStateFlag(string Ply)(string Offset)(string Val) (warp=true)
 
 Define SetInitialEP(string Ply) (warp=true)
 {
-    Call //("En passant target of Ply from the last game move: a double pawn push that ends next to an enemy pawn");
+    Call //("En-passant target from last game move");
     List.ReplaceItem(Search.Stack.EnPassantTargetIdx, Ply, 0);
     If (List.Length(GameMoves) > 0)
     {
@@ -20532,7 +20532,7 @@ Define SetInitialEP(string Ply) (warp=true)
 
 Define SortMoveList(string Ply) (warp=true)
 {
-    Call //("Sorts the generated moves by score and copies them into the ply's move list; plies 1 and 2 also keep the moves in Moves1 / Moves2");
+    Call //("Sort generated moves by score");
     If (Ply == 2)
     {
         List.DeleteAll(Search.Stack.Moves2);
@@ -20574,7 +20574,7 @@ Define SortMoveList(string Ply) (warp=true)
 
 Define StoreAttackInfo(string Ply)(string StorePly) (warp=true)
 {
-    Call //("Copies the attack counts without x-rays and the attackers of Ply's side (own side at 1-64, opponent at 65-128) into the snapshot of StorePly, when StorePly belongs to the other side");
+    Call //("Copy attack tables into snapshot");
     StoreAttackInfo.StorePly = (StorePly + 0);
     StoreAttackInfo.SideOffset = -1;
     If (Search.Stack.PlyIsEngine[Ply] == 1)
@@ -20662,7 +20662,7 @@ Define TaperedEval.Init (warp=true)
         TaperedEval.Init.PlayerMinorCount = (Glob.Board.PlayerRookBishopKnightCount - Glob.Board.PlayerRookCount);
         Ret.TaperedEval.Init.EngineMaterial = ((Glob.Board.EngineQueenCount * PieceMaterial[GoK_EngineQueen]) + ((Glob.Board.EngineRookCount * PieceMaterial[GoK_EngineRook]) + ((Glob.Board.EngineBishopCount * PieceMaterial[GoK_EngineBishop]) + ((TaperedEval.Init.EngineMinorCount - Glob.Board.EngineBishopCount) * PieceMaterial[GoK_EngineKnight]))));
         Ret.TaperedEval.Init.PlayerMaterial = ((Glob.Board.PlayerQueenCount * PieceMaterial[GoK_EngineQueen]) + ((Glob.Board.PlayerRookCount * PieceMaterial[GoK_EngineRook]) + ((Glob.Board.PlayerBishopCount * PieceMaterial[GoK_EngineBishop]) + ((TaperedEval.Init.PlayerMinorCount - Glob.Board.PlayerBishopCount) * PieceMaterial[GoK_EngineKnight]))));
-        Call //("Game phase from non-pawn material in doubled piece-code units (2 * code - 1 per knight or bishop): limits 3915 endgame .. 15258 middlegame; phase 0 = endgame .. 128 = middlegame");
+        Call //("Game phase from non-pawn material");
         TaperedEval.Init.PhaseMaterial = ((2 * (Ret.TaperedEval.Init.PlayerMaterial + Ret.TaperedEval.Init.EngineMaterial)) - (TaperedEval.Init.EngineMinorCount + TaperedEval.Init.PlayerMinorCount));
         If (TaperedEval.Init.PhaseMaterial > 15258)
         {
@@ -20799,7 +20799,7 @@ Define TestSuite(string TestCount)(string TestThinkTime) (warp=false)
     Call InitTestSuite;
     TestSuite.PassedCount = 0;
     TestSuite.SearchCount = TestCount;
-    Call //("AddTestCase stores 5 accepted answers per position in TestSuiteAN");
+    Call //("Unit test answers");
     TestSuite.AnswersPerCase = 5;
     Call TestLog("=== search, ")(TestSuite.SearchCount)(" positions at ")(TestThinkTime)("s each")("")("")("");
     Call TestRow("Test#")("Result")("Expect")("Return")("FEN");
@@ -20836,7 +20836,7 @@ Define TestSuite(string TestCount)(string TestThinkTime) (warp=false)
 
 Define TTCheckResize (warp=true)
 {
-    Call //("Increase the TT capacity by doubling once the current search has filled 40 % of it (hashfull > 399); TurboWarp only, no upper limit; TTStoreNode calls this every 50000 stores, before the store picks its slot");
+    Call //("Grow transposition table once 40% full (TurboWarp only)");
     If (Glob.Config.IsScratch3 == 0)
     {
         If (List.Length(TTNodeEntry<Nullable>) > 0)
@@ -20852,7 +20852,7 @@ Define TTCheckResize (warp=true)
 
 Define TTFindSlot(string NodeHash) (warp=true)
 {
-    Call //("Linear probing over the cluster of 4 entries at hash % cluster count; key = (hash >> 16) & 0x3FFFFFFF, hash bits 16-45 (30 bits)");
+    Call //("Linear probing within cluster");
     TTFindSlot.ClusterSize = (Const.TTNodeEntrySize * 4);
     TTFindSlot.ClusterCount = floor((List.Length(TTNodeEntry<Nullable>) / TTFindSlot.ClusterSize));
     TTFindSlot.ClusterIdx = (((NodeHash - (TTFindSlot.ClusterCount * floor((NodeHash / TTFindSlot.ClusterCount)))) * TTFindSlot.ClusterSize) + 1);
@@ -20885,7 +20885,7 @@ Define TTFindSlot(string NodeHash) (warp=true)
     }
     If ((Ret.TTFindSlot.Slot + 0) == 0)
     {
-        Call //("Replacement value = depth - Const.TT.AgePlyPerSearch * searches since the entry was last stored or probed (age + 100 per search); evict the first entry without depth, else the one with the lowest value");
+        Call //("Replacement: keep entries that are deep and fresh");
         TTFindSlot.SearchesNow = floor((Glob.TT.CurrentAge / 100));
         TTFindSlot.EvictionSlot = 0;
         TTFindSlot.EvictionValue<Nullable> = Const.Null;
@@ -20940,7 +20940,7 @@ Define TTProbeNode(string BoardHash)(string Ply) (warp=true)
     {
         If ((Ret.TTProbeNode.Eval<Nullable> > Const.AbsMinCheckmateEval) Or (Ret.TTProbeNode.Eval<Nullable> < (0 - Const.AbsMinCheckmateEval)))
         {
-            Call //("Mate scores count plies from game start; the table keeps the distance from this node: store + HistoryPly, probe - HistoryPly; no mate score if the 50-move rule ends the game first");
+            Call //("Depth-corrected checkmate evaluation for TT");
             TTProbeNode.HistoryPly = List.Length(BoardHistoryFiftyMoves);
             If (Ret.TTProbeNode.Eval<Nullable> > Const.AbsMinCheckmateEval)
             {
@@ -20961,7 +20961,7 @@ Define TTProbeNode(string BoardHash)(string Ply) (warp=true)
             }
         }
     }
-    Call //("Meta fields (layout in TTStore), MetaFromN = Meta >> N: isPV = bit 13, bound type = bits 8-10, horizon = bits 0-7 - 8, qsMeta = bits 11-12 - 1, age = Meta >> 14");
+    Call //("Unpack TT meta data");
     TTProbeNode.Meta = TTNodeEntry<Nullable>[(TTProbeNode.EntryIdx + Const.TTNodeCol.MetaIdx)];
     TTProbeNode.MetaFrom8 = floor((TTProbeNode.Meta / 256));
     TTProbeNode.MetaFrom11 = floor((TTProbeNode.Meta / 2048));
@@ -20993,7 +20993,7 @@ Define TTProbeNodeAtPly(string Ply) (warp=true)
     TTProbeNodeAtPly.IsPvHit = (((Ret.TTProbeNode.IsPv == 1) And (Ret.TTProbeNode.Hit == 1)) + 0);
     List.ReplaceItem(Search.Stack.NodeTTHit, TTProbeNodeAtPly.Ply, Ret.TTProbeNode.Hit);
     List.ReplaceItem(Search.Stack.NodeTTWasPv, TTProbeNodeAtPly.Ply, TTProbeNodeAtPly.IsPvHit);
-    Call //("TT PV flag of the node: a PV node of the main search (not quiescence), or a hash entry stored as PV");
+    Call //("TT PV flag");
     If (TTProbeNodeAtPly.IsPvHit == 1)
     {
         List.ReplaceItem(Search.Stack.IsTTPv, TTProbeNodeAtPly.Ply, 1);
@@ -21045,7 +21045,7 @@ Define TTStore(string NodeHash)(string Ply)(string Eval<Nullable>)(string BestMo
             Call TTFindSlot(NodeHash);
             TTStore.EntryIdx = Ret.TTFindSlot.Slot;
         }
-        Call //("Key = (hash >> 16) & 0x3FFFFFFF, as in TTFindSlot");
+        Call //("TT key");
         TTStore.HashHigh = floor((NodeHash / 65536));
         TTStore.Key = (TTStore.HashHigh - (1073741824 * floor((TTStore.HashHigh / 1073741824))));
         TTStore.Age = (Glob.TT.CurrentAge - (131072 * floor((Glob.TT.CurrentAge / 131072))));
@@ -21065,7 +21065,7 @@ Define TTStore(string NodeHash)(string Ply)(string Eval<Nullable>)(string BestMo
         {
             TTStore.QSMetaCode = (QSMeta<Nullable> + 1);
         }
-        Call //("Meta bit layout: [7:0] horizon + 8 (0 = none), [10:8] bound type (0 = none), [12:11] qsMeta + 1, [13] isPV, [30:14] age & 0x1FFFF");
+        Call //("Pack TT meta data");
         TTStore.NewMeta = (TTStore.HorizonCode + (256 * (TTStore.TypeCode + (8 * (TTStore.QSMetaCode + (4 * (TTStore.IsPv + (2 * TTStore.Age))))))));
         If ((TTNodeEntry<Nullable>[(TTStore.EntryIdx + Const.TTNodeCol.HashIdx)] + 0) == (TTStore.Key + 0))
         {
@@ -21167,7 +21167,7 @@ Define TTStoreNode(string BoardHash)(string Ply)(string Eval<Nullable>)(string B
 
 Define UI.FormatPV (warp=true)
 {
-    Call //("The display shows a PV text of up to 104 characters: a longer PV is cut before its last space within the first 104 + 1 characters");
+    Call //("Truncate PV text for display");
     UI.FormatPV.MaxChars = 104;
     UI.FormatPV.PVLength = Variable.Length(Glob.Search.PV);
     UI.FormatPV.CutLength = UI.FormatPV.PVLength;
@@ -21242,7 +21242,7 @@ Define UndoPrevMove (warp=false)
 
 Define UpcomingRepetition(string Ply) (warp=true)
 {
-    Call //("Repetition one move ahead, via the cuckoo table");
+    Call //("Upcoming repetition detection");
     Ret.Search.UpcomingRepetition = 0;
     If ((List.Length(BoardHistoryFiftyMoves) == 0) Or (List.Length(BoardHistoryHash) == 0))
     {
@@ -21273,7 +21273,7 @@ Define UpcomingRepetition(string Ply) (warp=true)
     }
     Call GetRepetitionKey(Ply)(1);
     UpcomingRepetition.Delta = (Glob.Board.CurrentHash - Ret.GetRepetitionKey.Key);
-    Call //("Upcoming repetition: for positions 3, 5, ... plies back: if the opponent's moves in between cancel (Delta = 0) and the hash difference to that position is the key of one reversible move (cuckoo table) whose path is free, the side to move can repeat it");
+    Call //("Upcoming repetition detection via cuckoo table");
     UpcomingRepetition.PliesBack = 3;
     Repeat Until (UpcomingRepetition.PliesBack > UpcomingRepetition.Limit<Nullable>)
     {
@@ -21343,7 +21343,7 @@ Define UpcomingRepetition(string Ply) (warp=true)
 
 Define UpdateMoveHash(string Piece)(string SourceIdx)(string TargetIdx) (warp=true)
 {
-    Call //("Moves a piece in all position hashes, the rook-and-queen hash included (ApplyMove castling)");
+    Call //("Incremental Zobrist hash update for moved piece");
     UpdateMoveHash.PieceType = abs(Piece);
     Call GetPiecePositionHash(Piece)(SourceIdx);
     Glob.Board.CurrentHash = (Glob.Board.CurrentHash - Ret.GetPiecePositionHash.Hash);
@@ -21412,7 +21412,7 @@ Define UpdatePV(string Ply)(string BestMove) (warp=true)
     {
         Stop(this script);
     }
-    Call //("PV and PVRaw: Const.MaxPlyStackFrames items per ply, the first = PV length; PV of this ply = best move + PV of the next ply");
+    Call //("PV per ply: best move + PV of next ply");
     UpdatePV.Idx = (((Ply - 1) * Const.MaxPlyStackFrames) + 1);
     UpdatePV.ChildIdx = ((Ply * Const.MaxPlyStackFrames) + 1);
     UpdatePV.ChildLength = Search.Stack.PV[UpdatePV.ChildIdx];
@@ -21445,8 +21445,8 @@ Define UpdatePV(string Ply)(string BestMove) (warp=true)
 
 Define UpdateStats(string Ply)(string Depth)(string Slope)(string Offset)(string Maximum)(string Move)(bool Malus)(bool ContinuationOnly)(bool IsQuiet) (warp=true)
 {
-    Call //("History update after a search result, bonus or malus (Malus) for Move: quiet moves update main and continuation history, killer and counter move; captures update capture history");
-    Call //("History bonus for depth d: Slope * d - Offset, clamped to 0 .. Maximum (min / max written with abs)");
+    Call //("History update: quiets => main and continuation history, killer and counter moves; captures => capture history");
+    Call //("History bonus according to depth");
     UpdateStats.Bonus = ((Slope * Depth) - Offset);
     UpdateStats.Bonus = ((UpdateStats.Bonus + abs(UpdateStats.Bonus)) / 2);
     UpdateStats.Bonus = (((UpdateStats.Bonus + Maximum) - abs((UpdateStats.Bonus - Maximum))) / 2);
@@ -21461,7 +21461,7 @@ Define UpdateStats(string Ply)(string Depth)(string Slope)(string Offset)(string
     {
         UpdateStats.MovedPiece = Board[UpdateStats.SourceIdx];
     }
-    Call //("Each table: scaled bonus = trunc(bonus * weight), entry h += scaled bonus - h * |scaled bonus| / limit (gravity, keeps h within +-limit)");
+    Call //("History gravity");
     If (IsQuiet Or ContinuationOnly)
     {
         UpdateStats.HistorySourceIdx = UpdateStats.SourceIdx;
@@ -21477,7 +21477,7 @@ Define UpdateStats(string Ply)(string Depth)(string Slope)(string Offset)(string
         }
         If ((Not (ContinuationOnly)) And (Not ((UpdateStats.HistorySourceIdx == 0))))
         {
-            Call //("Main history index as in GetStats");
+            Call //("Main history");
             UpdateStats.SnapshotBase = ((Ply - 1) * 100);
             UpdateStats.HistoryIdx = (Search.Stack.PlyHistoryBaseIdx[Ply] + ((UpdateStats.HistorySourceIdx * 64) + UpdateStats.HistoryTargetIdx));
             If (Search.Stack.BoardAttackedCalculated[Ply] == 1)
@@ -21489,7 +21489,7 @@ Define UpdateStats(string Ply)(string Depth)(string Slope)(string Offset)(string
             UpdateStats.History = HistoryMoveScores[UpdateStats.HistoryIdx];
             List.ReplaceItem(HistoryMoveScores, UpdateStats.HistoryIdx, (UpdateStats.History + (UpdateStats.ScaledBonus - floor(((UpdateStats.History * abs(UpdateStats.ScaledBonus)) / 7183)))));
         }
-        Call //("Continuation history (TurboWarp only, Scratch 3 list limit): HistoryContinuation for the opponent move 1 ply back, HistoryContinuation2 shared by own moves 2, 4 and 6 plies back");
+        Call //("Continuation history (TurboWarp only)");
         If (Glob.Config.IsScratch3 == 0)
         {
             If (UpdateStats.SourceIdx == 0)
@@ -21581,7 +21581,7 @@ Define UpdateStats(string Ply)(string Depth)(string Slope)(string Offset)(string
     }
     If (Not ((UpdateStats.SourceIdx == 0)))
     {
-        Call //("Capture history; a pawn moving diagonally onto an empty square captures en passant");
+        Call //("Capture history");
         UpdateStats.CapturedPiece = Board[UpdateStats.TargetIdx];
         If (((UpdateStats.CapturedPiece == 0) And (abs(UpdateStats.MovedPiece) == GoK_EnginePawn)) And (Not ((IdxToFile[UpdateStats.SourceIdx] == IdxToFile[UpdateStats.TargetIdx]))))
         {
@@ -21598,7 +21598,7 @@ Define UpdateStats(string Ply)(string Depth)(string Slope)(string Offset)(string
     }
     If (((Not (Malus)) And (Not (ContinuationOnly))) And IsQuiet)
     {
-        Call //("Killer moves: the last two quiet moves that were best at this ply. Counter move: the quiet move that was best after the opponent's last move");
+        Call //("Killer moves and counter move");
         UpdateStats.KillerIdx = (((Ply - 1) * 2) + 1);
         UpdateStats.Killer = Search.Stack.KillerMoves[UpdateStats.KillerIdx];
         If (Not (((UpdateStats.Killer + 0) == (Move + 0))))
