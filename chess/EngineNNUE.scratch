@@ -4,7 +4,7 @@ WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
     Glob.Game.IsExecutionRunning = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4476 (31.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4477 (31.12.2026) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -3459,6 +3459,7 @@ Define Evaluate(string Ply)(bool ForceFullEval) (warp=true)
     If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
     {
         Call Profiler.MethodEnter(Ply);
+        Call Profiler.TimeByHorizon(Const.ProfilerTime.EvaluateOffset)(Ply)(-1);
     }
     Ret.Evaluate.Eval<Nullable> = Const.Null;
     If (Glob.Eval.IsClassicEndgame == 1)
@@ -3645,6 +3646,7 @@ Define Evaluate(string Ply)(bool ForceFullEval) (warp=true)
     If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
     {
         Call Profiler.MethodExit(Ply);
+        Call Profiler.TimeByHorizon(Const.ProfilerTime.EvaluateOffset)(Ply)(1);
     }
 }
 
@@ -4530,7 +4532,6 @@ Define GenerateMoves(string Ply)(bool CalcAttackState)(bool CapturesOnly)(bool I
     List.DeleteAll(CalcMovesScoreList);
     List.DeleteAll(CalcMovesMoveList);
     Glob.GenerateMoves.ListStamp += 1;
-    Call PrepareKillers(Ply);
     Call ClearMoveList(Ply);
     GenerateMoves.SourceIdx = 1;
     Repeat (64)
@@ -4765,7 +4766,7 @@ Define GenerateMovesWrapper(string Ply)(bool CalcAttackState)(bool CapturesOnly)
 {
     If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
     {
-        Call Profiler.MethodEnter(((((3 * Const.MaxPlyStackFrames) - (Const.MaxPlyStackFrames * CapturesOnly)) - ((2 * Const.MaxPlyStackFrames) * CalcAttackState)) + Ply));
+        Call Profiler.MoveGeneration(Ply)(CalcAttackState)(CapturesOnly)(-1);
     }
     GenerateMovesWrapper.QuietChecks = 0;
     If CapturesOnly
@@ -4776,7 +4777,7 @@ Define GenerateMovesWrapper(string Ply)(bool CalcAttackState)(bool CapturesOnly)
     Call GenerateMoves(Ply)(CalcAttackState)(CapturesOnly)((Search.Stack.PlyIsEngine[Ply] == 1))(QuietsOnly)((GenerateMovesWrapper.QuietChecks == 1));
     If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
     {
-        Call Profiler.MethodExit(((((3 * Const.MaxPlyStackFrames) - (Const.MaxPlyStackFrames * CapturesOnly)) - ((2 * Const.MaxPlyStackFrames) * CalcAttackState)) + Ply));
+        Call Profiler.MoveGeneration(Ply)(CalcAttackState)(CapturesOnly)(1);
     }
 }
 
@@ -7159,7 +7160,7 @@ Define InitEngine (warp=true)
     }
     Const.ProfilerTime.EvaluateOffset = 0;
     Const.ProfilerTime.MoveGenOffset = 192;
-    Const.ProfilerTime.MoveGenImplOffset = 128;
+    Const.ProfilerTime.AttackGenOffset = 128;
     Const.ProfilerTime.PickMoveOffset = 512;
     Const.SnapshotPlyStride = 100;
     Const.CheckInfoPlyStride = 8;
@@ -10617,6 +10618,7 @@ Define PerftPrepareNode(string PerftPreparePly)(string PerftPrepareStaged) (warp
 {
     If (PerftPreparePly == 1)
     {
+        List.DeleteAll(Search.Stack.PVStablePrev);
         List.ReplaceItem(Search.StackParam.CastlingState, 1, ((((Glob.Board.HasEngineCastled * CastlingStatePow2[1]) + (Glob.Board.HasEngineKingMoved * CastlingStatePow2[2])) + ((Glob.Board.HasEngineRookKSMoved * CastlingStatePow2[3]) + (Glob.Board.HasEngineRookQSMoved * CastlingStatePow2[4]))) + (((Glob.Board.HasPlayerCastled * CastlingStatePow2[5]) + (Glob.Board.HasPlayerKingMoved * CastlingStatePow2[6])) + ((Glob.Board.HasPlayerRookKSMoved * CastlingStatePow2[7]) + (Glob.Board.HasPlayerRookQSMoved * CastlingStatePow2[8])))));
         Call SetInitialEP(1);
     }
@@ -10681,7 +10683,7 @@ Define PickMove(string Ply)(bool Quiescence) (warp=true)
     PickMove.Ply = (Ply + 0);
     If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
     {
-        Call Profiler.MethodEnter((480 + PickMove.Ply));
+        Call Profiler.TimeByHorizon(Const.ProfilerTime.PickMoveOffset)(PickMove.Ply)(-1);
     }
     Call //("Staged move-generator implementation");
     Call //("Phase 1: PV move from previous iteration, otherwise hash move");
@@ -10717,17 +10719,17 @@ Define PickMove(string Ply)(bool Quiescence) (warp=true)
     If ((Search.Stack.PickPhase[PickMove.Ply] + 0) == (Const.PickPhase4GenerateRefutations + 0))
     {
         Call CalcBoardAttackedOnDemand(PickMove.Ply)(((Search.Stack.Horizon[PickMove.Ply] < 2) Or Quiescence))((1 == 0))(99);
-        Call PrepareKillers(PickMove.Ply);
+        PickMove.KillerIdx = (((PickMove.Ply - 1) * 2) + 1);
+        PickMove.KillerMove1 = Search.Stack.KillerMoves[PickMove.KillerIdx];
+        PickMove.KillerMove2 = Search.Stack.KillerMoves[(PickMove.KillerIdx + 1)];
         PickMove.CounterMove = 0;
         PickMove.PrevMove = Search.Stack.AppliedMove<Nullable>[(PickMove.Ply - 1)];
         If ((Not ((PickMove.PrevMove == 0))) And (PickMove.Ply > 1))
         {
             PickMove.CounterMove = HistoryCounterMoves[(Search.Stack.PlyCounterMoveOffset[PickMove.Ply] + ((abs(Search.Stack.SourcePieces[(PickMove.Ply - 1)]) * 100) + floor((PickMove.PrevMove % 100))))];
         }
-        Call PickMove.TryKillerOrCounterMove(CurrentKillerMoves[1])(PickMove.Ply)(6000000);
-        Call PickMove.TryKillerOrCounterMove(CurrentKillerMoves[2])(PickMove.Ply)(5000000);
-        PickMove.KillerMove1 = CurrentKillerMoves[1];
-        PickMove.KillerMove2 = CurrentKillerMoves[2];
+        Call PickMove.TryKillerOrCounterMove(PickMove.KillerMove1)(PickMove.Ply)(6000000);
+        Call PickMove.TryKillerOrCounterMove(PickMove.KillerMove2)(PickMove.Ply)(5000000);
         If (Not ((PickMove.CounterMove == 0)))
         {
             If ((Not ((PickMove.CounterMove == PickMove.KillerMove1))) And (Not ((PickMove.CounterMove == PickMove.KillerMove2))))
@@ -10771,7 +10773,7 @@ Define PickMove(string Ply)(bool Quiescence) (warp=true)
     }
     If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
     {
-        Call Profiler.MethodExit((480 + PickMove.Ply));
+        Call Profiler.TimeByHorizon(Const.ProfilerTime.PickMoveOffset)(PickMove.Ply)(1);
     }
 }
 
@@ -10852,7 +10854,7 @@ Define PickMove.HashMove(bool Quiescence)(string InPly) (warp=true)
     PickMove.HashMove = Search.Stack.NodeTTMove[InPly];
     If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
     {
-        Call Profiler.CountByHorizon(Const.Profiler.TTMoveProbe)(Search.Stack.HorizonAtPly[InPly])(InPly);
+        Call Profiler.CountByHorizon(Const.Profiler.TTMoveProbe)(Search.Stack.Horizon[InPly])(InPly);
     }
     If (PickMove.TTHit == 1)
     {
@@ -10939,7 +10941,7 @@ Define PickMove.HashMove(bool Quiescence)(string InPly) (warp=true)
                 PickMove.Move = PickMove.HashMove;
                 If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
                 {
-                    Call Profiler.CountByHorizon(Const.Profiler.TTMoveHit)(Search.Stack.HorizonAtPly[InPly])(InPly);
+                    Call Profiler.CountByHorizon(Const.Profiler.TTMoveHit)(Search.Stack.Horizon[InPly])(InPly);
                 }
             }
         }
@@ -10966,7 +10968,7 @@ Define PickMove.HashMove(bool Quiescence)(string InPly) (warp=true)
         {
             If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
             {
-                Call Profiler.MethodExit((480 + InPly));
+                Call Profiler.TimeByHorizon(Const.ProfilerTime.PickMoveOffset)(InPly)(1);
             }
             Ret.PickMove.HashMove.IsDone = 1;
             Stop(this script);
@@ -11337,11 +11339,6 @@ Define PrepareStats (warp=true)
     {
         List.Add(ProfilerByHorizon, 0);
     }
-    List.DeleteAll(Search.Stack.HorizonAtPly);
-    Repeat (64)
-    {
-        List.Add(Search.Stack.HorizonAtPly, 0);
-    }
     List.DeleteAll(ProfilerTimeByHorizon);
     Repeat ((Const.ProfilerTime.PickMoveOffset + 64))
     {
@@ -11471,6 +11468,7 @@ Define PrintStats.HorizonHeader(bool WithTimes) (warp=true)
     If WithTimes
     {
         Call PrintStats.Cell("EvTime")(9)((1 == 1));
+        Call PrintStats.Cell("ATGenTime")(10)((1 == 1));
         Call PrintStats.Cell("MGenTime")(9)((1 == 1));
         Call PrintStats.Cell("PickTime")(9)((1 == 1));
     }
@@ -11510,7 +11508,8 @@ Define PrintStats.HorizonRow(string Horizon)(bool Ratios) (warp=true)
                 PrintStats.HorizonRow.ColumnIdx += 4;
             }
             Call PrintStats.TimeCell(Const.ProfilerTime.EvaluateOffset)(Horizon)(9);
-            Call PrintStats.Cell((floor((100 * (ProfilerTimeByHorizon[(Const.ProfilerTime.MoveGenImplOffset + Horizon)] + ProfilerTimeByHorizon[(Const.ProfilerTime.MoveGenOffset + Horizon)]))) / 100))(9)((1 == 1));
+            Call PrintStats.TimeCell(Const.ProfilerTime.AttackGenOffset)(Horizon)(10);
+            Call PrintStats.TimeCell(Const.ProfilerTime.MoveGenOffset)(Horizon)(9);
             Call PrintStats.TimeCell(Const.ProfilerTime.PickMoveOffset)(Horizon)(9);
         }
         Call Log(Glob.Profiler.ReportLine)("")("")("")("")("")("")("");
@@ -11624,29 +11623,35 @@ Define Profiler.CountByHorizon(string BaseIdx)(string Horizon)(string Ply) (warp
 
 Define Profiler.MethodEnter(string Id) (warp=true)
 {
-    If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
+    Repeat Until (Not ((List.Length(Profiler.Data) < Id)))
     {
-        Repeat Until (Not ((List.Length(Profiler.Data) < Id)))
-        {
-            List.Add(Profiler.Data, 0);
-        }
-        List.ReplaceItem(Profiler.Data, Id, (Profiler.Data[Id] - ((Sensing.DaysSince2000() * 24) * 3600)));
-        Call //("Profiler id");
-        Profiler.MethodEnter.CategoryIdx = floor(((Id - 1) / 60));
-        Profiler.MethodEnter.Ply = (Id - (Profiler.MethodEnter.CategoryIdx * 60));
-        Call Profiler.TimeByHorizon((Profiler.MethodEnter.CategoryIdx * 64))(Profiler.MethodEnter.Ply)(-1);
+        List.Add(Profiler.Data, 0);
     }
+    List.ReplaceItem(Profiler.Data, Id, (Profiler.Data[Id] - ((Sensing.DaysSince2000() * 24) * 3600)));
 }
 
 Define Profiler.MethodExit(string Id) (warp=false)
 {
-    If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
+    List.ReplaceItem(Profiler.Data, Id, (Profiler.Data[Id] + ((Sensing.DaysSince2000() * 24) * 3600)));
+}
+
+Define Profiler.MoveGeneration(string Ply)(bool CalcAttackState)(bool CapturesOnly)(string TimeSign) (warp=true)
+{
+    Profiler.MoveGeneration.Offset = Const.ProfilerTime.MoveGenOffset;
+    If CalcAttackState
     {
-        List.ReplaceItem(Profiler.Data, Id, (Profiler.Data[Id] + ((Sensing.DaysSince2000() * 24) * 3600)));
-        Call //("Profiler id");
-        Profiler.MethodExit.CategoryIdx = floor(((Id - 1) / 60));
-        Profiler.MethodExit.Ply = (Id - (Profiler.MethodExit.CategoryIdx * 60));
-        Call Profiler.TimeByHorizon((Profiler.MethodExit.CategoryIdx * 64))(Profiler.MethodExit.Ply)(1);
+        Profiler.MoveGeneration.Offset = Const.ProfilerTime.AttackGenOffset;
+    }
+    Profiler.MoveGeneration.BlockSize = Const.MaxPlyStackFrames;
+    Profiler.MoveGeneration.MethodId = ((((3 * Profiler.MoveGeneration.BlockSize) - (Profiler.MoveGeneration.BlockSize * CapturesOnly)) - ((2 * Profiler.MoveGeneration.BlockSize) * CalcAttackState)) + Ply);
+    Call Profiler.TimeByHorizon(Profiler.MoveGeneration.Offset)(Ply)(TimeSign);
+    If (TimeSign < 0)
+    {
+        Call Profiler.MethodEnter(Profiler.MoveGeneration.MethodId);
+    }
+    Else
+    {
+        Call Profiler.MethodExit(Profiler.MoveGeneration.MethodId);
     }
 }
 
@@ -11658,7 +11663,7 @@ Define Profiler.Reset (warp=true)
 Define Profiler.TimeByHorizon(string BaseIdx)(string Ply)(string TimeSign) (warp=true)
 {
     Call //("Slot per horizon, quiescence nodes in last slot");
-    Profiler.TimeByHorizon.Slot = (Search.Stack.HorizonAtPly[Ply] + 1);
+    Profiler.TimeByHorizon.Slot = (Search.Stack.Horizon[Ply] + 1);
     If (Search.Stack.Quiescence[Ply] == 1)
     {
         Profiler.TimeByHorizon.Slot = 64;
@@ -12703,7 +12708,6 @@ Define Search.Init (warp=true)
     }
     Call SetInitialEP(1);
     List.DeleteItem(SearchRootMovesDone, all);
-    Glob.TT.CurrentAge += 1;
     Call CalcBoardStats;
     Call InitMovePosition((1 == 0));
     Call NNUE.Public.Refresh;
@@ -12862,7 +12866,6 @@ Define Search.InitState (warp=true)
     List.DeleteAll(Search.StackParam.CastlingState);
     List.DeleteAll(Search.Stack.CheckedState);
     List.DeleteAll(Search.StackParam.EnPassantTargetIdx);
-    List.DeleteAll(Search.Stack.HorizonAtPly);
     List.DeleteAll(Search.Stack.IIDState);
     List.DeleteAll(Search.Stack.Improving<Nullable>);
     List.DeleteAll(Search.Stack.IsBestMoveQuiet);
@@ -12955,7 +12958,6 @@ Define Search.InitState (warp=true)
         List.Add(Search.Stack.ScoreTypes, Const.TTType.None);
         List.Add(Search.Stack.PickMoveResult, 0);
         List.Add(Search.Stack.PickPhase, 0);
-        List.Add(Search.Stack.HorizonAtPly, 0);
         List.Add(Search.Stack.PickCaptureStageDone, 0);
         List.Add(Search.Stack.PickBadCaptureCount, 0);
         List.Add(Search.Stack.PickedPseudoLegalMovesCount, 0);
@@ -13084,12 +13086,11 @@ Define Search.LateMovePruning(string InPly)(string InIsUnmade)(string InMove)(st
 
 Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool Cutnode)(bool Quiescence)(string ExcludedMove) (warp=true)
 {
-    Search.Main.Horizon = (Horizon + 0);
     Search.Main.Ply = (Ply + 0);
     Search.Main.ExcludedMove = (ExcludedMove + 0);
     List.ReplaceItem(Search.Stack.Alphas, Search.Main.Ply, Alpha);
     List.ReplaceItem(Search.Stack.Betas, Search.Main.Ply, Beta);
-    List.ReplaceItem(Search.Stack.Horizon, Search.Main.Ply, Search.Main.Horizon);
+    List.ReplaceItem(Search.Stack.Horizon, Search.Main.Ply, Horizon);
     List.ReplaceItem(Search.Stack.Cutnode, Search.Main.Ply, (0 + Cutnode));
     If (Search.Main.Ply == 1)
     {
@@ -13102,7 +13103,6 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
         Search.Main.ClockNext = 0;
         Ret.Search.Main.Move = 0;
     }
-    List.ReplaceItem(Search.Stack.HorizonAtPly, Search.Main.Ply, Search.Main.Horizon);
     Call //("Search function (alpha-beta pruning)");
     List.ReplaceItem(Search.Stack.SearchEval<Nullable>, Search.Main.Ply, Const.Null);
     If (Quiescence And (Not (((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) < Search.Main.ClockNext))))
@@ -13157,13 +13157,13 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     {
         If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
         {
-            Call Profiler.CountByHorizon(Const.Profiler.TTStaticProbe)(Search.Stack.HorizonAtPly[Search.Main.Ply])(Search.Main.Ply);
+            Call Profiler.CountByHorizon(Const.Profiler.TTStaticProbe)(Search.Stack.Horizon[Search.Main.Ply])(Search.Main.Ply);
         }
         If (Not ((Search.Stack.NodeTTStaticEval<Nullable>[Search.Main.Ply] == Const.Null)))
         {
             If (Not ((Glob.Profiler.Mode == Const.ProfilerMode.Off)))
             {
-                Call Profiler.CountByHorizon(Const.Profiler.TTStaticHit)(Search.Stack.HorizonAtPly[Search.Main.Ply])(Search.Main.Ply);
+                Call Profiler.CountByHorizon(Const.Profiler.TTStaticHit)(Search.Stack.Horizon[Search.Main.Ply])(Search.Main.Ply);
             }
             Call AdjustEval(Search.Main.Ply)(Search.Stack.NodeTTStaticEval<Nullable>[Search.Main.Ply]);
         }
