@@ -4,7 +4,7 @@ WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
     Glob.Game.IsExecutionRunning = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4479 (31.12.2026) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4485 (01.01.2027) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -10132,7 +10132,10 @@ Define NNUE.EnsureSlot(string Ply) (warp=true)
 Define NNUE.Evaluate(string Side)(string Ply) (warp=true)
 {
     Call //("aot-hint: native (C: int64 lane unpack with shifts and masks, SCReLU dot product)");
-    Ret.NNUE.Evaluate.Eval = 0;
+    NNUE.Evaluate.Sum0 = 0;
+    NNUE.Evaluate.Sum1 = 0;
+    NNUE.Evaluate.Sum2 = 0;
+    NNUE.Evaluate.Sum3 = 0;
     NNUE.Evaluate.OurOffset = ((Side * Const.NNUE.HiddenPackedSize) + (Ply * (Const.NNUE.HiddenPackedSize * 2)));
     NNUE.Evaluate.TheirOffset = (((1 - Side) * Const.NNUE.HiddenPackedSize) + (Ply * (Const.NNUE.HiddenPackedSize * 2)));
     Call //("Squared clipped ReLU on packed hidden-layer values");
@@ -10140,32 +10143,36 @@ Define NNUE.Evaluate(string Side)(string Ply) (warp=true)
     NNUE.Evaluate.Offset = NNUE.Evaluate.OurOffset;
     Repeat (2)
     {
-        NNUE.Evaluate.Idx = 1;
         Repeat (Const.NNUE.HiddenPackedSize)
         {
-            NNUE.Evaluate.Packed = floor(Search.Stack.NNUE.Accumulator[(NNUE.Evaluate.Offset + NNUE.Evaluate.Idx)]);
-            Repeat (4)
+            NNUE.Evaluate.Offset += 1;
+            NNUE.Evaluate.Packed = floor(Search.Stack.NNUE.Accumulator[NNUE.Evaluate.Offset]);
+            NNUE.Evaluate.Lane = (NNUE.Evaluate.Packed % 8192);
+            If (NNUE.Evaluate.Lane > 6400)
             {
-                NNUE.Evaluate.WeightIdx += 1;
-                NNUE.Evaluate.Next = floor((NNUE.Evaluate.Packed / 8192));
-                NNUE.Evaluate.Lane = (NNUE.Evaluate.Packed - (8192 * NNUE.Evaluate.Next));
-                NNUE.Evaluate.Packed = NNUE.Evaluate.Next;
-                If (NNUE.Evaluate.Lane > 6400)
-                {
-                    NNUE.Evaluate.Lane += -6400;
-                    If (NNUE.Evaluate.Lane > 181)
-                    {
-                        NNUE.Evaluate.Lane = 181;
-                    }
-                    Ret.NNUE.Evaluate.Eval += ((NNUE.Evaluate.Lane * NNUE.Evaluate.Lane) * NNUE.HiddenWeights[NNUE.Evaluate.WeightIdx]);
-                }
+                NNUE.Evaluate.Sum0 += (NNUE.Activation[(NNUE.Evaluate.Lane + 1)] * NNUE.HiddenWeights[(NNUE.Evaluate.WeightIdx + 1)]);
             }
-            NNUE.Evaluate.Idx += 1;
+            NNUE.Evaluate.Lane = (floor((NNUE.Evaluate.Packed / 8192)) % 8192);
+            If (NNUE.Evaluate.Lane > 6400)
+            {
+                NNUE.Evaluate.Sum1 += (NNUE.Activation[(NNUE.Evaluate.Lane + 1)] * NNUE.HiddenWeights[(NNUE.Evaluate.WeightIdx + 2)]);
+            }
+            NNUE.Evaluate.Lane = (floor((NNUE.Evaluate.Packed / 67108864)) % 8192);
+            If (NNUE.Evaluate.Lane > 6400)
+            {
+                NNUE.Evaluate.Sum2 += (NNUE.Activation[(NNUE.Evaluate.Lane + 1)] * NNUE.HiddenWeights[(NNUE.Evaluate.WeightIdx + 3)]);
+            }
+            NNUE.Evaluate.Lane = floor((NNUE.Evaluate.Packed / 549755813888));
+            If (NNUE.Evaluate.Lane > 6400)
+            {
+                NNUE.Evaluate.Sum3 += (NNUE.Activation[(NNUE.Evaluate.Lane + 1)] * NNUE.HiddenWeights[(NNUE.Evaluate.WeightIdx + 4)]);
+            }
+            NNUE.Evaluate.WeightIdx += 4;
         }
         NNUE.Evaluate.Offset = NNUE.Evaluate.TheirOffset;
     }
     Call //("Scale output");
-    Ret.NNUE.Evaluate.Eval = (Ret.NNUE.Evaluate.Eval / 181);
+    Ret.NNUE.Evaluate.Eval = (((NNUE.Evaluate.Sum0 + NNUE.Evaluate.Sum1) + (NNUE.Evaluate.Sum2 + NNUE.Evaluate.Sum3)) / 181);
     If (Ret.NNUE.Evaluate.Eval < 0)
     {
         Ret.NNUE.Evaluate.Eval = ceiling(Ret.NNUE.Evaluate.Eval);
@@ -10233,6 +10240,22 @@ Define NNUE.Init (warp=true)
             NNUE.Init.Square += 1;
         }
         NNUE.Init.PieceIdx += 1;
+    }
+    List.DeleteAll(NNUE.Activation);
+    NNUE.Init.Lane = 0;
+    Repeat (8192)
+    {
+        NNUE.Init.Active = (NNUE.Init.Lane - 6400);
+        If (NNUE.Init.Active < 0)
+        {
+            NNUE.Init.Active = 0;
+        }
+        If (NNUE.Init.Active > 181)
+        {
+            NNUE.Init.Active = 181;
+        }
+        List.Add(NNUE.Activation, (NNUE.Init.Active * NNUE.Init.Active));
+        NNUE.Init.Lane += 1;
     }
 }
 
@@ -14817,7 +14840,7 @@ Define SearchWrapper.Iteration (warp=true)
         SearchWrapper.Iteration.LineDone = 0;
         List.DeleteAll(RootExcludedMoves);
         List.Add(RootExcludedMoves, Glob.Search.IterationBestMove);
-        Repeat Until ((SearchWrapper.Iteration.LineDone == 1) Or (List.Length(RootLineMoves) > 3))
+        Repeat Until ((SearchWrapper.Iteration.LineDone == 1) Or (List.Length(RootLineMoves) > (3 + (2 * (Glob.Config.Level == 1)))))
         {
             Glob.Search.SelectiveDepth = 0;
             Call Search(-100000)(100000)(Glob.Search.IterationIdx<Nullable>)(1)((1 == 0));
@@ -15008,9 +15031,9 @@ Define SearchWrapper.Main (warp=false)
     {
         SearchWrapper.Main.TopEval = RootLineEvals[1];
         SearchWrapper.Main.Delta = (SearchWrapper.Main.TopEval - RootLineEvals[List.Length(RootLineEvals)]);
-        If (SearchWrapper.Main.Delta > 100)
+        If (SearchWrapper.Main.Delta > (100 + (100 * (Glob.Config.Level == 1))))
         {
-            SearchWrapper.Main.Delta = 100;
+            SearchWrapper.Main.Delta = (100 + (100 * (Glob.Config.Level == 1)));
         }
         SearchWrapper.Main.Weakness = 122;
         If (Glob.Config.Level == 3)
@@ -15057,6 +15080,10 @@ Define SearchWrapper.Prepare (warp=true)
     List.DeleteAll(RootLineMoves);
     List.DeleteAll(RootLineEvals);
     Glob.SearchWrapper.MaxSearchPly = 40;
+    If ((Glob.Config.IsDCI == 0) And (Glob.Config.Level < 3))
+    {
+        Glob.SearchWrapper.MaxSearchPly = (2 * Glob.Config.Level);
+    }
     Glob.SearchWrapper.ThinkTimeLimit = 20;
     If (((Glob.Config.IsDCI == 0) And (Glob.Config.IsScratch3 == 1)) And (Not ((Glob.Config.Level < 6))))
     {
