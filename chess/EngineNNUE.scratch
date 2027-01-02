@@ -4,7 +4,7 @@ WhenGreenFlagClicked()
 {
     Glob.Game.IsStarted = 0;
     Glob.Game.IsExecutionRunning = 0;
-    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4507 (02.01.2027) by ArnoHu";
+    Glob.Config.VersionString = "Game of Kings Chess NNUE Version 7.3383.4512 (02.01.2027) by ArnoHu";
     Glob.Config.IsTestRunning = 0;
     Glob.Config.IsDCI = 0;
     Glob.Config.Level = 4;
@@ -2286,7 +2286,6 @@ Define DrawBoardAndWait (warp=false)
     Call StoreScreenBoard;
     If (Glob.Config.IsDCI == 0)
     {
-        GoK_ProgressChanged.Value = 0;
         Event.BroadcastAndWait("Pieces_DrawBoard");
     }
 }
@@ -3875,6 +3874,7 @@ Define ExecuteEngineMoveImpl (warp=false)
     {
         Stop(this script);
     }
+    GoK_ProgressChanged.Value = 0;
     Glob.Clock.PlayerRunning = 0;
     Event.Broadcast("GoK_OpeningBookHide");
     ExecuteEngineMoveImpl.Move = 0;
@@ -4090,6 +4090,7 @@ Define ExecuteUserMoveImpl(string UserMoveParam) (warp=false)
     {
         Stop(this script);
     }
+    GoK_ProgressChanged.Value = 0;
     Pieces_MovePieceFromIdx = GoK_ScreenIdx[floor((UserMoveParam / 100))];
     Pieces_MovePieceToIdx = GoK_ScreenIdx[floor((UserMoveParam % 100))];
     If ((((UserMoveParam == GoK_EngineQueensideCastling) Or (UserMoveParam == GoK_EngineKingsideCastling)) Or (UserMoveParam == GoK_PlayerQueensideCastling)) Or (UserMoveParam == GoK_PlayerKingsideCastling))
@@ -12065,6 +12066,10 @@ Define Search(string Alpha)(string Beta)(string Horizon)(string Ply)(bool Initia
     Glob.Stats.NodeCount = 0;
     Glob.Stats.NodeCountQuiescence = 0;
     Call Search.Main(Alpha)(Beta)(Horizon)(Ply)((1 == 0))((1 == 0))(0);
+    If (Search.NodeLimit < 1000000000000)
+    {
+        Search.NodeLimit = (Search.NodeLimit - (Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence));
+    }
     Ret.Search.Eval<Nullable> = Ret.Search.Main.Eval<Nullable>;
     Ret.Search.Move = Ret.Search.Main.Move;
     Ret.Search.LegalMoveCount = Search.Stack.PickedLegalMovesCount[Ply];
@@ -13109,6 +13114,10 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
         {
             Search.Main.ClockStep = 50;
         }
+        If (Search.NodeLimit < 1000000000000)
+        {
+            Search.Main.ClockStep = 50;
+        }
         Search.Main.ClockNext = 0;
         Ret.Search.Main.Move = 0;
     }
@@ -13118,7 +13127,7 @@ Define Search.Main(string Alpha)(string Beta)(string Horizon)(string Ply)(bool C
     {
         Search.Main.ClockElapsed = ((Sensing.DaysSince2000() * 86400) - Glob.Search.ThinkTimeStart);
         Search.Main.ClockNext = ((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) + Search.Main.ClockStep);
-        If (Search.Main.ClockElapsed > Glob.Search.ThinkTimeLimit)
+        If ((Search.Main.ClockElapsed > Glob.Search.ThinkTimeLimit) Or (((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) > Search.NodeLimit) And (Glob.Search.IterationIdx<Nullable> > 1)))
         {
             Glob.Search.IsTimeout = 1;
         }
@@ -13419,7 +13428,7 @@ Define Search.MoveLoop(string Ply)(bool Quiescence)(string ExcludedMove) (warp=t
                 {
                     Search.Main.ClockElapsed = ((Sensing.DaysSince2000() * 86400) - Glob.Search.ThinkTimeStart);
                     Search.Main.ClockNext = ((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) + Search.Main.ClockStep);
-                    If (Search.Main.ClockElapsed > Glob.Search.ThinkTimeLimit)
+                    If ((Search.Main.ClockElapsed > Glob.Search.ThinkTimeLimit) Or (((Glob.Stats.NodeCount + Glob.Stats.NodeCountQuiescence) > Search.NodeLimit) And (Glob.Search.IterationIdx<Nullable> > 1)))
                     {
                         Glob.Search.IsTimeout = 1;
                     }
@@ -14650,25 +14659,33 @@ Define SearchWrapper (warp=false)
                     {
                         Call OnEvaluationChanged(Glob.Search.BestMoveEval<Nullable>);
                     }
-                    If (Glob.Search.IterationBestMove == GoK_EngineKingsideCastling)
+                    SearchWrapper.ShownMove = Glob.Search.IterationBestMove;
+                    If (Glob.Config.Level < 5)
                     {
-                        Stg_BestMoveFromIdx = GoK_ScreenIdx[5];
-                        Stg_BestMoveToIdx = GoK_ScreenIdx[7];
+                        SearchWrapper.ShownMove = SearchWrapper.PickedMove;
                     }
-                    Else
+                    If (Not ((SearchWrapper.ShownMove == 0)))
                     {
-                        If (Glob.Search.IterationBestMove == GoK_EngineQueensideCastling)
+                        If (SearchWrapper.ShownMove == GoK_EngineKingsideCastling)
                         {
                             Stg_BestMoveFromIdx = GoK_ScreenIdx[5];
-                            Stg_BestMoveToIdx = GoK_ScreenIdx[3];
+                            Stg_BestMoveToIdx = GoK_ScreenIdx[7];
                         }
                         Else
                         {
-                            Stg_BestMoveFromIdx = GoK_ScreenIdx[floor((Glob.Search.IterationBestMove / 100))];
-                            Stg_BestMoveToIdx = GoK_ScreenIdx[floor((Glob.Search.IterationBestMove % 100))];
+                            If (SearchWrapper.ShownMove == GoK_EngineQueensideCastling)
+                            {
+                                Stg_BestMoveFromIdx = GoK_ScreenIdx[5];
+                                Stg_BestMoveToIdx = GoK_ScreenIdx[3];
+                            }
+                            Else
+                            {
+                                Stg_BestMoveFromIdx = GoK_ScreenIdx[floor((SearchWrapper.ShownMove / 100))];
+                                Stg_BestMoveToIdx = GoK_ScreenIdx[floor((SearchWrapper.ShownMove % 100))];
+                            }
                         }
+                        Event.Broadcast("GoK_ShowBestMove");
                     }
-                    Event.Broadcast("GoK_ShowBestMove");
                 }
                 SearchWrapper.Now = (Sensing.DaysSince2000() * 86400);
                 Call OnProgressChanged((((SearchWrapper.Now - Glob.Search.ThinkTimeStart) / Glob.SearchWrapper.ProgressLimit) * 100));
@@ -14877,6 +14894,40 @@ Define SearchWrapper.Iteration (warp=true)
             List.Add(RootLinePrevMoves, RootLineMoves[SearchWrapper.Iteration.CopyIdx]);
             SearchWrapper.Iteration.CopyIdx += 1;
         }
+        If (Glob.Search.IsTimeout == 0)
+        {
+            SearchWrapper.Iteration.TopEval = RootLineEvals[1];
+            SearchWrapper.Iteration.Delta = (SearchWrapper.Iteration.TopEval - RootLineEvals[List.Length(RootLineEvals)]);
+            If (SearchWrapper.Iteration.Delta > (100 + (100 * (Glob.Config.Level == 1))))
+            {
+                SearchWrapper.Iteration.Delta = (100 + (100 * (Glob.Config.Level == 1)));
+            }
+            SearchWrapper.Iteration.Weakness = 122;
+            If (Glob.Config.Level == 3)
+            {
+                SearchWrapper.Iteration.Weakness = 106;
+            }
+            Else
+            {
+                If (Glob.Config.Level == 4)
+                {
+                    SearchWrapper.Iteration.Weakness = 90;
+                }
+            }
+            SearchWrapper.Iteration.MaxEval = -1000000;
+            SearchWrapper.Iteration.LineIdx = 1;
+            Repeat (List.Length(RootLineMoves))
+            {
+                SearchWrapper.Iteration.Push = floor((((SearchWrapper.Iteration.Weakness * (SearchWrapper.Iteration.TopEval - RootLineEvals[SearchWrapper.Iteration.LineIdx])) + (SearchWrapper.Iteration.Delta * floor(((RootLineLuck[SearchWrapper.Iteration.LineIdx] * SearchWrapper.Iteration.Weakness) / 1000000)))) / 128));
+                If (Not (((RootLineEvals[SearchWrapper.Iteration.LineIdx] + SearchWrapper.Iteration.Push) < SearchWrapper.Iteration.MaxEval)))
+                {
+                    SearchWrapper.Iteration.MaxEval = (RootLineEvals[SearchWrapper.Iteration.LineIdx] + SearchWrapper.Iteration.Push);
+                    SearchWrapper.PickedMove = RootLineMoves[SearchWrapper.Iteration.LineIdx];
+                    SearchWrapper.PickedEval = RootLineEvals[SearchWrapper.Iteration.LineIdx];
+                }
+                SearchWrapper.Iteration.LineIdx += 1;
+            }
+        }
     }
     Glob.SearchWrapper.ThinkTimeLimit = SearchWrapper.Iteration.SavedThinkTimeLimit;
     Call //("End of iterative deepening");
@@ -15013,39 +15064,10 @@ Define SearchWrapper.Main (warp=false)
     Call SearchWrapper;
     Ret.SearchWrapper.Main.Move = Ret.SearchWrapper.Move;
     Ret.SearchWrapper.Main.Eval = Glob.Search.BestMoveEval<Nullable>;
-    If (List.Length(RootLineMoves) > 0)
+    If (Not ((SearchWrapper.PickedMove == 0)))
     {
-        SearchWrapper.Main.TopEval = RootLineEvals[1];
-        SearchWrapper.Main.Delta = (SearchWrapper.Main.TopEval - RootLineEvals[List.Length(RootLineEvals)]);
-        If (SearchWrapper.Main.Delta > (100 + (100 * (Glob.Config.Level == 1))))
-        {
-            SearchWrapper.Main.Delta = (100 + (100 * (Glob.Config.Level == 1)));
-        }
-        SearchWrapper.Main.Weakness = 122;
-        If (Glob.Config.Level == 3)
-        {
-            SearchWrapper.Main.Weakness = 106;
-        }
-        Else
-        {
-            If (Glob.Config.Level == 4)
-            {
-                SearchWrapper.Main.Weakness = 90;
-            }
-        }
-        SearchWrapper.Main.MaxEval = -1000000;
-        SearchWrapper.Main.LineIdx = 1;
-        Repeat (List.Length(RootLineMoves))
-        {
-            SearchWrapper.Main.Push = floor((((SearchWrapper.Main.Weakness * (SearchWrapper.Main.TopEval - RootLineEvals[SearchWrapper.Main.LineIdx])) + (SearchWrapper.Main.Delta * Operator.Random(0 , (SearchWrapper.Main.Weakness - 1)))) / 128));
-            If (Not (((RootLineEvals[SearchWrapper.Main.LineIdx] + SearchWrapper.Main.Push) < SearchWrapper.Main.MaxEval)))
-            {
-                SearchWrapper.Main.MaxEval = (RootLineEvals[SearchWrapper.Main.LineIdx] + SearchWrapper.Main.Push);
-                Ret.SearchWrapper.Main.Move = RootLineMoves[SearchWrapper.Main.LineIdx];
-                Ret.SearchWrapper.Main.Eval = RootLineEvals[SearchWrapper.Main.LineIdx];
-            }
-            SearchWrapper.Main.LineIdx += 1;
-        }
+        Ret.SearchWrapper.Main.Move = SearchWrapper.PickedMove;
+        Ret.SearchWrapper.Main.Eval = SearchWrapper.PickedEval;
     }
     Call LogSearchEnd(Ret.SearchWrapper.Main.Move);
 }
@@ -15065,6 +15087,14 @@ Define SearchWrapper.Prepare (warp=true)
     Search.Optimism = 0;
     List.DeleteAll(RootLineMoves);
     List.DeleteAll(RootLineEvals);
+    List.DeleteAll(RootLineLuck);
+    SearchWrapper.Prepare.Luck = floor(((Sensing.DaysSince2000() * 86400000) % 999983));
+    Repeat (6)
+    {
+        SearchWrapper.Prepare.Luck = (((SearchWrapper.Prepare.Luck * 7919) + 104729) % 999983);
+        List.Add(RootLineLuck, SearchWrapper.Prepare.Luck);
+    }
+    SearchWrapper.PickedMove = 0;
     Glob.SearchWrapper.MaxSearchPly = 40;
     If ((Glob.Config.IsDCI == 0) And (Glob.Config.Level < 3))
     {
@@ -15231,9 +15261,22 @@ Define SearchWrapper.Prepare (warp=true)
             Glob.SearchWrapper.TimeReduction = 1;
         }
     }
+    Search.NodeLimit = 1000000000000;
     If (((Glob.Config.IsDCI == 0) And (Glob.Config.CustomThinkTime == 0)) And (Glob.Clock.TimeControl == 0))
     {
         Call //("No clock, no think time => limit by level");
+        If (Glob.Config.Level < 5)
+        {
+            Search.NodeLimit = 3000;
+            If (Glob.Config.Level == 3)
+            {
+                Search.NodeLimit = 4500;
+            }
+            If (Glob.Config.Level == 4)
+            {
+                Search.NodeLimit = 7500;
+            }
+        }
         SearchWrapper.Prepare.LevelTimeCap = 6;
         If (Glob.Config.IsScratch3 == 1)
         {
